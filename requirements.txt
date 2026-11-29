@@ -1,0 +1,5 @@
+aiogram  
+aiosqlite  
+python-dotenv  
+aiohttp  
+aiohttp_cors 
