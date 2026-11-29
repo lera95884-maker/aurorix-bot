@@ -582,7 +582,7 @@ MENU_TEXT = (
         "💍 <b>брак+</b> (в ответ на сообщение) — предложить руку и сердце\n"
         "👶 <b>завести ребенка</b> — завести малыша в браке\n"
         "✏️ <b>имя ребенку Имя</b> — дать имя малышу\n"
-        "🗑 <b>убрать ребенка НОМЕР</b> — удалить ребенка по номеру\n"
+        "🗑 <b>убрать ребенка Имя</b> — удалить ребенка\n"
         "💔 <b>развод</b> — расторгнуть брак"
     )
     + "\n\n"
@@ -605,8 +605,7 @@ MENU_TEXT = (
         "🐾 <b>мои питомцы</b> — список твоих\n"
         "🐾 <b>питомец Имя</b> — посмотреть конкретного\n"
         "🍖 <b>покормить</b> / 🤚 <b>погладить</b> / 🎾 <b>поиграть</b>\n"
-        "✏️ <b>назвать питомца НовоеИмя</b>\n"
-        "🗑 <b>убрать питомца НОМЕР</b> — удалить питомца по номеру"
+        "✏️ <b>назвать питомца НовоеИмя</b>"
     )
     + "\n\n"
     + quote(
@@ -775,18 +774,17 @@ async def my_children_cmd(message: Message):
         return
         
     lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>", ""]
-    for i, child in enumerate(children, 1):
+    for child in children:
         h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
         status = get_child_status_text(h, t)
         lines.append(
-            f"{i}. 👶 <b>{escape_html(child['name'])}</b>\n"
+            f"👶 <b>{escape_html(child['name'])}</b>\n"
             f"   🍲 Голод: {h}% | 💧 Жажда: {t}%\n"
             f"   📊 Статус: {status}"
         )
         
     lines.append("")
     lines.append("🔍 Открыть карточку: <code>ребенок Имя</code>")
-    lines.append("🗑 Удалить: <code>убрать ребенка НОМЕР</code>")
     await message.answer("\n".join(lines))
 
 @dp.message(F.text.lower().startswith("ребенок ") & ~F.text.lower().startswith("ребенок и"))
@@ -875,26 +873,21 @@ async def gender_child_cmd(message: Message):
 
 @dp.message(F.text.lower().startswith("убрать ребенка "))
 async def remove_child_cmd(message: Message):
-    num_str = message.text[len("убрать ребенка "):].strip()
-    if not num_str.isdigit():
-        await message.answer("❌ Формат: <code>убрать ребенка НОМЕР</code> (номер из списка <code>дети</code>)")
+    child_name = message.text[len("убрать ребенка "):].strip()
+    if not child_name:
+        await message.answer("❌ Формат: <code>убрать ребенка Имя</code>")
         return
-    num = int(num_str)
-    
+        
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT id, name FROM children WHERE user_id=? ORDER BY id", (message.from_user.id,))
-        rows = await cur.fetchall()
-        
-    if num < 1 or num > len(rows):
-        await message.answer(f"❌ У вас нет ребенка под номером {num}.")
-        return
-        
-    child = rows[num - 1]
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("DELETE FROM children WHERE id=?", (child["id"],))
+        cur = await db.execute("SELECT id FROM children WHERE user_id=? AND name=?", (message.from_user.id, child_name))
+        r = await cur.fetchone()
+        if not r:
+            await message.answer(f"❌ Ребенок с именем <b>{escape_html(child_name)}</b> не найден.")
+            return
+        await db.execute("DELETE FROM children WHERE id=?", (r["id"],))
         await db.commit()
-    await message.answer(f"🗑 Ребенок <b>{escape_html(child['name'])}</b> удален из базы.")
+    await message.answer(f"🗑 Ребенок <b>{escape_html(child_name)}</b> успешно удален.")
 
 @dp.callback_query(F.data == "child:list")
 async def child_list_callback(callback: CallbackQuery):
@@ -1415,12 +1408,11 @@ async def my_pets_cmd(message: Message):
         await message.answer("🐾 У тебя пока нет питомцев.\nСмотри: <b>питомцы</b>")
         return
     lines = ["🐾 <b>МОИ ПИТОМЦЫ</b>", ""]
-    for i, r in enumerate(rows, 1):
+    for r in rows:
         e = pet_emoji(r["kind"])
-        lines.append(f"{i}. {e} <b>{escape_html(r['name'])}</b> ({pet_kind_name(r['kind'])})\n   ❤️ {love_state(r['love'])} | 🍽 {hunger_state(r['hunger'])}")
+        lines.append(f"{e} <b>{escape_html(r['name'])}</b> ({pet_kind_name(r['kind'])})\n   ❤️ {love_state(r['love'])} | 🍽 {hunger_state(r['hunger'])}")
     lines.append("")
     lines.append("🔍 Посмотреть: <code>питомец Имя</code>")
-    lines.append("🗑 Удалить: <code>убрать питомца НОМЕР</code>")
     await message.answer("\n".join(lines))
 
 @dp.message(F.text.lower().startswith("питомец ") & ~F.text.lower().startswith("питомцы"))
@@ -1511,31 +1503,8 @@ async def pet_rename_cmd(message: Message):
         await db.commit()
     await message.answer(f"✅ Питомец переименован в <b>{escape_html(new_name)}</b>!")
 
-@dp.message(F.text.lower().startswith("убрать питомца "))
-async def pet_remove_cmd(message: Message):
-    num_str = message.text[len("убрать питомца "):].strip()
-    if not num_str.isdigit():
-        await message.answer("❌ Формат: <code>убрать питомца НОМЕР</code> (номер из списка <code>мои питомцы</code>)")
-        return
-    num = int(num_str)
-    
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT id, name FROM pets WHERE user_id=? ORDER BY id", (message.from_user.id,))
-        rows = await cur.fetchall()
-        
-    if num < 1 or num > len(rows):
-        await message.answer(f"❌ У тебя нет питомца под номером {num}.")
-        return
-        
-    pet = rows[num - 1]
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("DELETE FROM pets WHERE id=?", (pet["id"],))
-        await db.commit()
-    await message.answer(f"🗑 Питомец <b>{escape_html(pet['name'])}</b> удален.")
-
 # =========================================================
-# ПОДАРКИ
+# ПОДАРКИ (ОБНОВЛЕНО)
 # =========================================================
 
 @dp.message(F.text.lower().in_({"подарки", "магазин подарков"}))
@@ -1546,21 +1515,64 @@ async def gifts_shop_cmd(message: Message):
     lines.append("")
     lines.append("🎁 <b>Подарить:</b> <code>подарить @ник роза Подпись</code>")
     lines.append("🎁 <b>Себе:</b> <code>подарить себе роза Подпись</code>")
+    lines.append("🎁 <b>Реплаем:</b> ответь на сообщение: <code>подарить роза Подпись</code>")
     lines.append("💸 <b>Продать:</b> <code>продать подарок роза</code> (за 50%)")
     await message.answer("\n".join(lines))
 
 @dp.message(F.text.lower().startswith("подарить "))
 async def gift_send_cmd(message: Message):
-    parts = message.text.split(maxsplit=3)
-    if len(parts) < 3:
-        await message.answer("❌ Формат: <code>подарить @ник роза Подпись</code>")
-        return
-    target, gift_name = parts[1], parts[2].lower()
-    caption = parts[3] if len(parts) >= 4 else ""
+    # Разбиваем текст на части
+    parts = message.text.split(maxsplit=2)
+    
+    # Проверяем, есть ли реплай (ответ на сообщение)
+    if message.reply_to_message:
+        target_id = message.reply_to_message.from_user.id
+        target_user = await get_user(target_id)
+        
+        # Если написали "подарить кольцо" (2 слова)
+        if len(parts) == 2:
+            gift_name = parts[1].lower()
+            caption = ""
+        # Если написали "подарить кольцо Подпись" (3 слова)
+        elif len(parts) >= 3:
+            gift_name = parts[1].lower()
+            caption = parts[2]
+        else:
+            await message.answer("❌ Формат: <code>подарить кольцо Подпись</code> (в ответ на сообщение)")
+            return
+            
+        target_name = target_user['nickname']
+        
+    else:
+        # Если реплая нет, работаем по старой схеме (ищем по @нику)
+        if len(parts) < 3:
+            await message.answer("❌ Формат: <code>подарить @ник роза Подпись</code>\nИли ответь на сообщение и напиши: <code>подарить роза Подпись</code>")
+            return
+            
+        target_ident = parts[1]
+        gift_name = parts[2].lower()
+        
+        # Если есть подпись (4+ слова)
+        split_all = message.text.split(maxsplit=3)
+        caption = split_all[3] if len(split_all) >= 4 else ""
+        
+        if target_ident.lower() == "себе":
+            target_id = message.from_user.id
+            target_user = await get_user(target_id)
+        else:
+            target_user = await get_user_by_identifier(target_ident)
+            if not target_user:
+                await message.answer(f"❌ Пользователь <b>{escape_html(target_ident)}</b> не найден в базе бота.")
+                return
+            target_id = target_user["user_id"]
+            
+        target_name = target_user['nickname']
 
+    # Дальше проверяем, существует ли такой подарок
     if gift_name not in GIFTS:
-        await message.answer("❌ Такого подарка нет. Смотри: <b>подарки</b>")
+        await message.answer(f"❌ Такого подарка нет. Доступные: {', '.join(GIFTS.keys())}")
         return
+        
     err = check_caption(caption)
     if err:
         await message.answer(err)
@@ -1572,21 +1584,13 @@ async def gift_send_cmd(message: Message):
         await message.answer(f"❌ Не хватает монет. Нужно <b>{fmt(price)}</b>.")
         return
 
-    if target.lower() == "себе":
-        receiver_id = message.from_user.id
-    else:
-        target_user = await get_user_by_identifier(target)
-        if not target_user:
-            await message.answer("❌ Пользователь не найден.")
-            return
-        receiver_id = target_user["user_id"]
-
+    # Списываем и дарим
     await update_user(message.from_user.id, balance=u["balance"] - price)
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("INSERT INTO gifts (user_id, sender_id, name, caption, created_at) VALUES (?, ?, ?, ?, ?)", (receiver_id, message.from_user.id, gift_name, caption, now_iso()))
+        await db.execute("INSERT INTO gifts (user_id, sender_id, name, caption, created_at) VALUES (?, ?, ?, ?, ?)", (target_id, message.from_user.id, gift_name, caption, now_iso()))
         await db.commit()
 
-    await message.answer(f"✅ Подарок {emoji} <b>{gift_name}</b> отправлен!\n💳 Стоимость: {fmt(price)} монет")
+    await message.answer(f"✅ Подарок {emoji} <b>{gift_name}</b> отправлен игроку <b>{escape_html(target_name)}</b>!\n💳 Стоимость: {fmt(price)} монет")
 
 @dp.message(F.text.lower().startswith("продать подарок "))
 async def gift_sell_cmd(message: Message):
