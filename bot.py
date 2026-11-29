@@ -495,7 +495,6 @@ async def start_web_server():
     resource_profile = app.router.add_post("/api/profile", handle_get_profile)
     resource_vip = app.router.add_post("/api/buy_vip", handle_buy_vip)
     
-    # Раздача HTML файла
     async def index_handler(request):
         return web.FileResponse('index.html')
 
@@ -507,7 +506,6 @@ async def start_web_server():
     runner = web.AppRunner(app)
     await runner.setup()
     
-    # FadeHost требует определенный порт (обычно 8080 или берет из env)
     port = int(os.environ.get("PORT", 8080))
     site = web.TCPSite(runner, '0.0.0.0', port)
     await site.start()
@@ -584,7 +582,7 @@ MENU_TEXT = (
         "💍 <b>брак+</b> (в ответ на сообщение) — предложить руку и сердце\n"
         "👶 <b>завести ребенка</b> — завести малыша в браке\n"
         "✏️ <b>имя ребенку Имя</b> — дать имя малышу\n"
-        "🗑 <b>убрать ребенка Имя</b> — удалить ребенка\n"
+        "🗑 <b>убрать ребенка НОМЕР</b> — удалить ребенка по номеру\n"
         "💔 <b>развод</b> — расторгнуть брак"
     )
     + "\n\n"
@@ -607,7 +605,8 @@ MENU_TEXT = (
         "🐾 <b>мои питомцы</b> — список твоих\n"
         "🐾 <b>питомец Имя</b> — посмотреть конкретного\n"
         "🍖 <b>покормить</b> / 🤚 <b>погладить</b> / 🎾 <b>поиграть</b>\n"
-        "✏️ <b>назвать питомца НовоеИмя</b>"
+        "✏️ <b>назвать питомца НовоеИмя</b>\n"
+        "🗑 <b>убрать питомца НОМЕР</b> — удалить питомца по номеру"
     )
     + "\n\n"
     + quote(
@@ -776,17 +775,18 @@ async def my_children_cmd(message: Message):
         return
         
     lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>", ""]
-    for child in children:
+    for i, child in enumerate(children, 1):
         h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
         status = get_child_status_text(h, t)
         lines.append(
-            f"👶 <b>{escape_html(child['name'])}</b>\n"
+            f"{i}. 👶 <b>{escape_html(child['name'])}</b>\n"
             f"   🍲 Голод: {h}% | 💧 Жажда: {t}%\n"
             f"   📊 Статус: {status}"
         )
         
     lines.append("")
     lines.append("🔍 Открыть карточку: <code>ребенок Имя</code>")
+    lines.append("🗑 Удалить: <code>убрать ребенка НОМЕР</code>")
     await message.answer("\n".join(lines))
 
 @dp.message(F.text.lower().startswith("ребенок ") & ~F.text.lower().startswith("ребенок и"))
@@ -875,21 +875,26 @@ async def gender_child_cmd(message: Message):
 
 @dp.message(F.text.lower().startswith("убрать ребенка "))
 async def remove_child_cmd(message: Message):
-    child_name = message.text[len("убрать ребенка "):].strip()
-    if not child_name:
-        await message.answer("❌ Формат: <code>убрать ребенка Имя</code>")
+    num_str = message.text[len("убрать ребенка "):].strip()
+    if not num_str.isdigit():
+        await message.answer("❌ Формат: <code>убрать ребенка НОМЕР</code> (номер из списка <code>дети</code>)")
         return
-        
+    num = int(num_str)
+    
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT id FROM children WHERE user_id=? AND name=?", (message.from_user.id, child_name))
-        r = await cur.fetchone()
-        if not r:
-            await message.answer(f"❌ Ребенок с именем <b>{escape_html(child_name)}</b> не найден.")
-            return
-        await db.execute("DELETE FROM children WHERE id=?", (r["id"],))
+        cur = await db.execute("SELECT id, name FROM children WHERE user_id=? ORDER BY id", (message.from_user.id,))
+        rows = await cur.fetchall()
+        
+    if num < 1 or num > len(rows):
+        await message.answer(f"❌ У вас нет ребенка под номером {num}.")
+        return
+        
+    child = rows[num - 1]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM children WHERE id=?", (child["id"],))
         await db.commit()
-    await message.answer(f"🗑 Ребенок <b>{escape_html(child_name)}</b> успешно удален.")
+    await message.answer(f"🗑 Ребенок <b>{escape_html(child['name'])}</b> удален из базы.")
 
 @dp.callback_query(F.data == "child:list")
 async def child_list_callback(callback: CallbackQuery):
@@ -1410,11 +1415,12 @@ async def my_pets_cmd(message: Message):
         await message.answer("🐾 У тебя пока нет питомцев.\nСмотри: <b>питомцы</b>")
         return
     lines = ["🐾 <b>МОИ ПИТОМЦЫ</b>", ""]
-    for r in rows:
+    for i, r in enumerate(rows, 1):
         e = pet_emoji(r["kind"])
-        lines.append(f"{e} <b>{escape_html(r['name'])}</b> ({pet_kind_name(r['kind'])})\n   ❤️ {love_state(r['love'])} | 🍽 {hunger_state(r['hunger'])}")
+        lines.append(f"{i}. {e} <b>{escape_html(r['name'])}</b> ({pet_kind_name(r['kind'])})\n   ❤️ {love_state(r['love'])} | 🍽 {hunger_state(r['hunger'])}")
     lines.append("")
     lines.append("🔍 Посмотреть: <code>питомец Имя</code>")
+    lines.append("🗑 Удалить: <code>убрать питомца НОМЕР</code>")
     await message.answer("\n".join(lines))
 
 @dp.message(F.text.lower().startswith("питомец ") & ~F.text.lower().startswith("питомцы"))
@@ -1504,6 +1510,29 @@ async def pet_rename_cmd(message: Message):
         await db.execute("UPDATE pets SET name=? WHERE id=?", (new_name, r["id"]))
         await db.commit()
     await message.answer(f"✅ Питомец переименован в <b>{escape_html(new_name)}</b>!")
+
+@dp.message(F.text.lower().startswith("убрать питомца "))
+async def pet_remove_cmd(message: Message):
+    num_str = message.text[len("убрать питомца "):].strip()
+    if not num_str.isdigit():
+        await message.answer("❌ Формат: <code>убрать питомца НОМЕР</code> (номер из списка <code>мои питомцы</code>)")
+        return
+    num = int(num_str)
+    
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT id, name FROM pets WHERE user_id=? ORDER BY id", (message.from_user.id,))
+        rows = await cur.fetchall()
+        
+    if num < 1 or num > len(rows):
+        await message.answer(f"❌ У тебя нет питомца под номером {num}.")
+        return
+        
+    pet = rows[num - 1]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM pets WHERE id=?", (pet["id"],))
+        await db.commit()
+    await message.answer(f"🗑 Питомец <b>{escape_html(pet['name'])}</b> удален.")
 
 # =========================================================
 # ПОДАРКИ
@@ -1842,4 +1871,4 @@ async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(main()) 
+    asyncio.run(main())
