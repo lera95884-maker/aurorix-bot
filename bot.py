@@ -76,7 +76,7 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 # =========================================================
-# СХЕМА БД
+# СХЕМА БД (ДОБАВЛЕНЫ КУЛДАУНЫ)
 # =========================================================
 
 SCHEMA = {
@@ -112,6 +112,8 @@ SCHEMA = {
         "toys": "INTEGER DEFAULT 0",
         "snowballs": "INTEGER DEFAULT 0",
         "red_nose": "INTEGER DEFAULT 0",
+        "last_snowflakes": "TEXT",
+        "last_snowball": "TEXT",
     },
     "pets": {
         "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -692,7 +694,7 @@ async def passport_cmd(message: Message):
     )
 
 # =========================================================
-# НОВОГОДНИЙ ИВЕНТ (МЕНЮ)
+# НОВОГОДНИЙ ИВЕНТ
 # =========================================================
 
 @dp.message(F.text.lower().in_({"новогодний ивент", "новый год", "зимний ивент", "снежный ивент"}))
@@ -700,16 +702,119 @@ async def winter_event_cmd(message: Message):
     await message.answer(
         "🎄 <b>НОВОГОДНИЙ ИВЕНТ В АУРОРИКС</b> 🎄\n\n"
         + quote(
-            "❄️ <b>найти снежинки</b> — собрать снежинки для елки\n"
+            "❄️ <b>найти снежинки</b> — собрать снежинки для елки (раз в 10 мин)\n"
             "🎁 <b>найти игрушки</b> — найти новогодние игрушки\n"
-            "🎄 <b>украсить елку</b> — украсить елку (тратит игрушки)\n\n"
-            "⛄ <b>слепить снежок</b> — создать снежок\n"
+            "🎄 <b>украсить елку</b> — украсить елку (тратит 5 снежинок и 1 игрушку)\n\n"
+            "⛄ <b>слепить снежок</b> — создать снежок (раз в 15 мин)\n"
             "✋ <b>кинуть снежок</b> (реплаем) — кинуть снежок в друга\n\n"
             "💡 <b>Твои запасы:</b> <code>запас</code>"
         )
         + "\n\n"
         "🎅 <i>Собирай снежинки, игрушки, украшай ёлку и веселись с друзьями!</i>"
     )
+
+@dp.message(F.text.lower() == "найти снежинки")
+async def find_snowflakes_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    now = datetime.now()
+    
+    if u["last_snowflakes"]:
+        last = parse_dt(u["last_snowflakes"])
+        if last and now - last < timedelta(minutes=10):
+            left = timedelta(minutes=10) - (now - last)
+            await message.answer(f"⏳ Ты недавно искал снежинки. Приходи через {fmt_duration(left)}.")
+            return
+            
+    amount = random.randint(1, 5)
+    await update_user(
+        message.from_user.id, 
+        snowflakes=u["snowflakes"] + amount,
+        last_snowflakes=now_iso()
+    )
+    await message.answer(f"❄️ Ты нашел <b>{amount}</b> снежинок! Теперь у тебя их <b>{u['snowflakes'] + amount}</b>.")
+
+@dp.message(F.text.lower() == "найти игрушки")
+async def find_toys_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    amount = random.randint(1, 3)
+    await update_user(message.from_user.id, toys=u["toys"] + amount)
+    await message.answer(f"🎄 Ты нашел <b>{amount}</b> новогодних игрушек! Теперь у тебя их <b>{u['toys'] + amount}</b>.")
+
+@dp.message(F.text.lower() == "украсить елку")
+async def decorate_tree_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    
+    if u["toys"] < 1:
+        await message.answer("❌ У тебя нет игрушек! Найди их командой <code>найти игрушки</code>.")
+        return
+        
+    if u["snowflakes"] < 5:
+        await message.answer("❌ Тебе нужно хотя бы 5 снежинок, чтобы украсить елку! Ищи их командой <code>найти снежинки</code>.")
+        return
+    
+    await update_user(message.from_user.id, toys=u["toys"] - 1, snowflakes=u["snowflakes"] - 5)
+    
+    tree = (
+        "🎄 <b>ТВОЯ НОВОГОДНЯЯ ЁЛКА</b> 🎄\n\n"
+        "       ✨\n"
+        "       ⭐\n"
+        "      🎄🎄\n"
+        "     🎄🎄🎄\n"
+        "    🎄🎁🎄🎄\n"
+        "   🎄🎄🎄🎄🎄\n"
+        "  🎄🧸🎄🎁🎄🎄\n"
+        " 🎄🎄🎄🎄🎄🎄🎄\n"
+        "🎄❄️🎄🎁🎄🧸🎄🎄\n"
+        "       🪵\n"
+        "       🪵\n\n"
+        f"❄️ Снежинки: <b>{u['snowflakes'] - 5}</b> | 🎁 Игрушки: <b>{u['toys'] - 1}</b>"
+    )
+    await message.answer(tree)
+
+@dp.message(F.text.lower() == "слепить снежок")
+async def make_snowball_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    now = datetime.now()
+    
+    if u["last_snowball"]:
+        last = parse_dt(u["last_snowball"])
+        if last and now - last < timedelta(minutes=15):
+            left = timedelta(minutes=15) - (now - last)
+            await message.answer(f"⏳ Снег еще не липкий. Приходи через {fmt_duration(left)}.")
+            return
+
+    await update_user(
+        message.from_user.id, 
+        snowballs=u["snowballs"] + 1,
+        last_snowball=now_iso()
+    )
+    await message.answer(f"⛄ Ты слепил снежок! Теперь у тебя их <b>{u['snowballs'] + 1}</b>.\nЧтобы кинуть, ответь на сообщение командой: <code>кинуть снежок</code>")
+
+@dp.message(F.text.lower() == "кинуть снежок")
+async def throw_snowball_cmd(message: Message):
+    if not message.reply_to_message:
+        await message.answer("❌ Чтобы кинуть снежок, ответь на сообщение человека командой <code>кинуть снежок</code>.")
+        return
+        
+    target_id = message.reply_to_message.from_user.id
+    if target_id == message.from_user.id:
+        await message.answer("❌ Нельзя кинуть снежок самому себе.")
+        return
+        
+    u_me = await get_user(message.from_user.id)
+    if u_me["snowballs"] <= 0:
+        await message.answer("❌ У тебя нет снежков! Слепи их командой <code>слепить снежок</code>.")
+        return
+        
+    await update_user(message.from_user.id, snowballs=u_me["snowballs"] - 1)
+    
+    hit = random.choice([True, False])
+    if hit:
+        u_target = await get_user(target_id)
+        await update_user(target_id, red_nose=1)
+        await message.answer(f"🎯 Ого! Да ты меткий! Теперь у <b>{escape_html(u_target['nickname'])}</b> красный нос! 🍎")
+    else:
+        await message.answer("❄️ Хаха! Ты кинул снежок, но промахнулся! Попробуй еще раз! 😂")
 
 # =========================================================
 # ПОЛ И БРАК
@@ -1071,82 +1176,6 @@ async def stock_cmd(message: Message):
         f"⛄ Снежки: <b>{u['snowballs']}</b> шт.\n\n"
         "💡 Купить: <code>магазин</code>"
     )
-
-# =========================================================
-# НОВОГОДНИЙ ИВЕНТ (ДЕЙСТВИЯ)
-# =========================================================
-
-@dp.message(F.text.lower() == "найти снежинки")
-async def find_snowflakes_cmd(message: Message):
-    u = await get_user(message.from_user.id)
-    amount = random.randint(1, 5)
-    await update_user(message.from_user.id, snowflakes=u["snowflakes"] + amount)
-    await message.answer(f"❄️ Ты нашел <b>{amount}</b> снежинок! Теперь у тебя их <b>{u['snowflakes'] + amount}</b>.")
-
-@dp.message(F.text.lower() == "найти игрушки")
-async def find_toys_cmd(message: Message):
-    u = await get_user(message.from_user.id)
-    amount = random.randint(1, 3)
-    await update_user(message.from_user.id, toys=u["toys"] + amount)
-    await message.answer(f"🎄 Ты нашел <b>{amount}</b> новогодних игрушек! Теперь у тебя их <b>{u['toys'] + amount}</b>.")
-
-@dp.message(F.text.lower() == "украсить елку")
-async def decorate_tree_cmd(message: Message):
-    u = await get_user(message.from_user.id)
-    if u["toys"] < 1:
-        await message.answer("❌ У тебя нет игрушек! Найди их командой <code>найти игрушки</code>.")
-        return
-    
-    await update_user(message.from_user.id, toys=u["toys"] - 1)
-    
-    tree = (
-        "🎄 <b>ТВОЯ НОВОГОДНЯЯ ЁЛКА</b> 🎄\n\n"
-        "       ✨\n"
-        "       ⭐\n"
-        "      🎄🎄\n"
-        "     🎄🎄🎄\n"
-        "    🎄🎁🎄🎄\n"
-        "   🎄🎄🎄🎄🎄\n"
-        "  🎄🧸🎄🎁🎄🎄\n"
-        " 🎄🎄🎄🎄🎄🎄🎄\n"
-        "🎄❄️🎄🎁🎄🧸🎄🎄\n"
-        "       🪵\n"
-        "       🪵\n\n"
-        f"❄️ Снежинки: <b>{u['snowflakes']}</b> | 🎁 Игрушки: <b>{u['toys'] - 1}</b>"
-    )
-    await message.answer(tree)
-
-@dp.message(F.text.lower() == "слепить снежок")
-async def make_snowball_cmd(message: Message):
-    u = await get_user(message.from_user.id)
-    await update_user(message.from_user.id, snowballs=u["snowballs"] + 1)
-    await message.answer(f"⛄ Ты слепил снежок! Теперь у тебя их <b>{u['snowballs']}</b>.\nЧтобы кинуть, ответь на сообщение командой: <code>кинуть снежок</code>")
-
-@dp.message(F.text.lower() == "кинуть снежок")
-async def throw_snowball_cmd(message: Message):
-    if not message.reply_to_message:
-        await message.answer("❌ Чтобы кинуть снежок, ответь на сообщение человека командой <code>кинуть снежок</code>.")
-        return
-        
-    target_id = message.reply_to_message.from_user.id
-    if target_id == message.from_user.id:
-        await message.answer("❌ Нельзя кинуть снежок самому себе.")
-        return
-        
-    u_me = await get_user(message.from_user.id)
-    if u_me["snowballs"] <= 0:
-        await message.answer("❌ У тебя нет снежков! Слепи их командой <code>слепить снежок</code>.")
-        return
-        
-    await update_user(message.from_user.id, snowballs=u_me["snowballs"] - 1)
-    
-    hit = random.choice([True, False])
-    if hit:
-        u_target = await get_user(target_id)
-        await update_user(target_id, red_nose=1)
-        await message.answer(f"🎯 Ого! Да ты меткий! Теперь у <b>{escape_html(u_target['nickname'])}</b> красный нос! 🍎")
-    else:
-        await message.answer("❄️ Хаха! Ты кинул снежок, но промахнулся! Попробуй еще раз! 😂")
 
 # =========================================================
 # ПРОФИЛЬ
