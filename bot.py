@@ -76,7 +76,7 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 # =========================================================
-# СХЕМА БД (ДОБАВЛЕНЫ НОВОГОДНИЕ ПОЛЯ)
+# СХЕМА БД
 # =========================================================
 
 SCHEMA = {
@@ -108,7 +108,6 @@ SCHEMA = {
         "last_child_attention": "TEXT",
         "food": "INTEGER DEFAULT 0",
         "drinks": "INTEGER DEFAULT 0",
-        # Новогодние поля
         "snowflakes": "INTEGER DEFAULT 0",
         "toys": "INTEGER DEFAULT 0",
         "snowballs": "INTEGER DEFAULT 0",
@@ -577,10 +576,7 @@ async def start_cmd(message: Message):
             "🎁 <b>подарки</b> — подарки\n"
             "🛒 <b>магазин</b> — еда и напитки\n"
             "🍲 <b>запас</b> — твои запасы\n"
-            "❄️ <b>найти снежинки</b> — собрать снежинки\n"
-            "🎄 <b>найти игрушки</b> — собрать игрушки\n"
-            "🎄 <b>украсить елку</b> — украсить елку\n"
-            "⛄ <b>слепить снежок</b> — создать снежок\n"
+            "❄️ <b>новогодний ивент</b> — зимние команды\n"
             "✏️ <b>ник НовыйНик</b> — сменить ник\n"
             "🖼 <b>аватарки</b> — аватарка (только в личке)\n"
             "💸 <b>перевод Ник Сумма</b>\n"
@@ -693,6 +689,26 @@ async def passport_cmd(message: Message):
             f"🎂 <b>Дата рождения:</b> {fmt_date_ru(BIRTH_DATE)}\n"
             "📞 <b>Отклик:</b> <code>ауро</code>"
         )
+    )
+
+# =========================================================
+# НОВОГОДНИЙ ИВЕНТ (МЕНЮ)
+# =========================================================
+
+@dp.message(F.text.lower().in_({"новогодний ивент", "новый год", "зимний ивент", "снежный ивент"}))
+async def winter_event_cmd(message: Message):
+    await message.answer(
+        "🎄 <b>НОВОГОДНИЙ ИВЕНТ В АУРОРИКС</b> 🎄\n\n"
+        + quote(
+            "❄️ <b>найти снежинки</b> — собрать снежинки для елки\n"
+            "🎁 <b>найти игрушки</b> — найти новогодние игрушки\n"
+            "🎄 <b>украсить елку</b> — украсить елку (тратит игрушки)\n\n"
+            "⛄ <b>слепить снежок</b> — создать снежок\n"
+            "✋ <b>кинуть снежок</b> (реплаем) — кинуть снежок в друга\n\n"
+            "💡 <b>Твои запасы:</b> <code>запас</code>"
+        )
+        + "\n\n"
+        "🎅 <i>Собирай снежинки, игрушки, украшай ёлку и веселись с друзьями!</i>"
     )
 
 # =========================================================
@@ -1049,18 +1065,20 @@ async def stock_cmd(message: Message):
     await message.answer(
         "🎒 <b>ВАШИ ЗАПАСЫ</b>\n\n"
         f"🍲 Еда: <b>{u['food']}</b> шт.\n"
-        f"🥤 Напитки: <b>{u['drinks']}</b> шт.\n\n"
+        f"🥤 Напитки: <b>{u['drinks']}</b> шт.\n"
+        f"❄️ Снежинки: <b>{u['snowflakes']}</b> шт.\n"
+        f"🎁 Игрушки: <b>{u['toys']}</b> шт.\n"
+        f"⛄ Снежки: <b>{u['snowballs']}</b> шт.\n\n"
         "💡 Купить: <code>магазин</code>"
     )
 
 # =========================================================
-# НОВОГОДНИЙ ИВЕНТ
+# НОВОГОДНИЙ ИВЕНТ (ДЕЙСТВИЯ)
 # =========================================================
 
 @dp.message(F.text.lower() == "найти снежинки")
 async def find_snowflakes_cmd(message: Message):
     u = await get_user(message.from_user.id)
-    # Ограничение раз в 15 минут (можно убрать)
     amount = random.randint(1, 5)
     await update_user(message.from_user.id, snowflakes=u["snowflakes"] + amount)
     await message.answer(f"❄️ Ты нашел <b>{amount}</b> снежинок! Теперь у тебя их <b>{u['snowflakes'] + amount}</b>.")
@@ -1079,10 +1097,8 @@ async def decorate_tree_cmd(message: Message):
         await message.answer("❌ У тебя нет игрушек! Найди их командой <code>найти игрушки</code>.")
         return
     
-    # Тратим 1 игрушку
     await update_user(message.from_user.id, toys=u["toys"] - 1)
     
-    # Красивая елка
     tree = (
         "🎄 <b>ТВОЯ НОВОГОДНЯЯ ЁЛКА</b> 🎄\n\n"
         "       ✨\n"
@@ -1127,7 +1143,7 @@ async def throw_snowball_cmd(message: Message):
     hit = random.choice([True, False])
     if hit:
         u_target = await get_user(target_id)
-        await update_user(target_id, red_nose=1) # Ставим красный нос
+        await update_user(target_id, red_nose=1)
         await message.answer(f"🎯 Ого! Да ты меткий! Теперь у <b>{escape_html(u_target['nickname'])}</b> красный нос! 🍎")
     else:
         await message.answer("❄️ Хаха! Ты кинул снежок, но промахнулся! Попробуй еще раз! 😂")
