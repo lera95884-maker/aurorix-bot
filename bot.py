@@ -76,7 +76,7 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 # =========================================================
-# СХЕМА БД
+# СХЕМА БД (ДОБАВЛЕНЫ НОВОГОДНИЕ ПОЛЯ)
 # =========================================================
 
 SCHEMA = {
@@ -108,6 +108,11 @@ SCHEMA = {
         "last_child_attention": "TEXT",
         "food": "INTEGER DEFAULT 0",
         "drinks": "INTEGER DEFAULT 0",
+        # Новогодние поля
+        "snowflakes": "INTEGER DEFAULT 0",
+        "toys": "INTEGER DEFAULT 0",
+        "snowballs": "INTEGER DEFAULT 0",
+        "red_nose": "INTEGER DEFAULT 0",
     },
     "pets": {
         "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -572,6 +577,10 @@ async def start_cmd(message: Message):
             "🎁 <b>подарки</b> — подарки\n"
             "🛒 <b>магазин</b> — еда и напитки\n"
             "🍲 <b>запас</b> — твои запасы\n"
+            "❄️ <b>найти снежинки</b> — собрать снежинки\n"
+            "🎄 <b>найти игрушки</b> — собрать игрушки\n"
+            "🎄 <b>украсить елку</b> — украсить елку\n"
+            "⛄ <b>слепить снежок</b> — создать снежок\n"
             "✏️ <b>ник НовыйНик</b> — сменить ник\n"
             "🖼 <b>аватарки</b> — аватарка (только в личке)\n"
             "💸 <b>перевод Ник Сумма</b>\n"
@@ -1045,6 +1054,85 @@ async def stock_cmd(message: Message):
     )
 
 # =========================================================
+# НОВОГОДНИЙ ИВЕНТ
+# =========================================================
+
+@dp.message(F.text.lower() == "найти снежинки")
+async def find_snowflakes_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    # Ограничение раз в 15 минут (можно убрать)
+    amount = random.randint(1, 5)
+    await update_user(message.from_user.id, snowflakes=u["snowflakes"] + amount)
+    await message.answer(f"❄️ Ты нашел <b>{amount}</b> снежинок! Теперь у тебя их <b>{u['snowflakes'] + amount}</b>.")
+
+@dp.message(F.text.lower() == "найти игрушки")
+async def find_toys_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    amount = random.randint(1, 3)
+    await update_user(message.from_user.id, toys=u["toys"] + amount)
+    await message.answer(f"🎄 Ты нашел <b>{amount}</b> новогодних игрушек! Теперь у тебя их <b>{u['toys'] + amount}</b>.")
+
+@dp.message(F.text.lower() == "украсить елку")
+async def decorate_tree_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    if u["toys"] < 1:
+        await message.answer("❌ У тебя нет игрушек! Найди их командой <code>найти игрушки</code>.")
+        return
+    
+    # Тратим 1 игрушку
+    await update_user(message.from_user.id, toys=u["toys"] - 1)
+    
+    # Красивая елка
+    tree = (
+        "🎄 <b>ТВОЯ НОВОГОДНЯЯ ЁЛКА</b> 🎄\n\n"
+        "       ✨\n"
+        "       ⭐\n"
+        "      🎄🎄\n"
+        "     🎄🎄🎄\n"
+        "    🎄🎁🎄🎄\n"
+        "   🎄🎄🎄🎄🎄\n"
+        "  🎄🧸🎄🎁🎄🎄\n"
+        " 🎄🎄🎄🎄🎄🎄🎄\n"
+        "🎄❄️🎄🎁🎄🧸🎄🎄\n"
+        "       🪵\n"
+        "       🪵\n\n"
+        f"❄️ Снежинки: <b>{u['snowflakes']}</b> | 🎁 Игрушки: <b>{u['toys'] - 1}</b>"
+    )
+    await message.answer(tree)
+
+@dp.message(F.text.lower() == "слепить снежок")
+async def make_snowball_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    await update_user(message.from_user.id, snowballs=u["snowballs"] + 1)
+    await message.answer(f"⛄ Ты слепил снежок! Теперь у тебя их <b>{u['snowballs']}</b>.\nЧтобы кинуть, ответь на сообщение командой: <code>кинуть снежок</code>")
+
+@dp.message(F.text.lower() == "кинуть снежок")
+async def throw_snowball_cmd(message: Message):
+    if not message.reply_to_message:
+        await message.answer("❌ Чтобы кинуть снежок, ответь на сообщение человека командой <code>кинуть снежок</code>.")
+        return
+        
+    target_id = message.reply_to_message.from_user.id
+    if target_id == message.from_user.id:
+        await message.answer("❌ Нельзя кинуть снежок самому себе.")
+        return
+        
+    u_me = await get_user(message.from_user.id)
+    if u_me["snowballs"] <= 0:
+        await message.answer("❌ У тебя нет снежков! Слепи их командой <code>слепить снежок</code>.")
+        return
+        
+    await update_user(message.from_user.id, snowballs=u_me["snowballs"] - 1)
+    
+    hit = random.choice([True, False])
+    if hit:
+        u_target = await get_user(target_id)
+        await update_user(target_id, red_nose=1) # Ставим красный нос
+        await message.answer(f"🎯 Ого! Да ты меткий! Теперь у <b>{escape_html(u_target['nickname'])}</b> красный нос! 🍎")
+    else:
+        await message.answer("❄️ Хаха! Ты кинул снежок, но промахнулся! Попробуй еще раз! 😂")
+
+# =========================================================
 # ПРОФИЛЬ
 # =========================================================
 
@@ -1104,18 +1192,21 @@ async def build_profile_text(user_id: int) -> str:
     salary_blocked_text = "⚠️ Зарплата заблокирована\n" if u["salary_blocked"] else ""
 
     gender_icon = "👦" if u["gender"] == "мужской" else ("👧" if u["gender"] == "женский" else "❓")
+    nose_icon = "🍎" if u["red_nose"] else ""
     
     stats_block = quote(
         f"🎖 Ранг: <b>{rank_name}</b>\n"
         f"⭐ Рейтинг: <b>{u['rating']}</b>\n"
         f"🏆 Место в топе: <b>#{place}</b>\n"
         f"{next_rank_text}\n\n"
-        f"{gender_icon} Пол: <b>{u['gender'] or 'не указан'}</b>\n"
+        f"{gender_icon} Пол: <b>{u['gender'] or 'не указан'}</b> {nose_icon}\n"
         f"{family_text}"
         f"💰 Баланс: <b>{fmt(u['balance'])}</b> монет\n"
         f"💎 Аурокристы: <b>{fmt(u['ncoins'])}</b>\n"
         f"👑 VIP: <b>{vip_text}</b>\n"
         f"🔥 Стрик: <b>{u['streak']}</b> дн.\n"
+        f"❄️ Снежинки: <b>{u['snowflakes']}</b>\n"
+        f"🎁 Игрушки: <b>{u['toys']}</b>\n"
         f"{biz_text}\n"
         f"{pets_text}\n"
         f"{salary_blocked_text}"
@@ -1601,7 +1692,7 @@ async def pet_rename_cmd(message: Message):
     await message.answer(f"✅ Питомец переименован в <b>{escape_html(new_name)}</b>!")
 
 # =========================================================
-# ПОДАРКИ (ОБНОВЛЕНО)
+# ПОДАРКИ
 # =========================================================
 
 @dp.message(F.text.lower().in_({"подарки", "магазин подарков"}))
@@ -1618,19 +1709,15 @@ async def gifts_shop_cmd(message: Message):
 
 @dp.message(F.text.lower().startswith("подарить "))
 async def gift_send_cmd(message: Message):
-    # Разбиваем текст на части
     parts = message.text.split(maxsplit=2)
     
-    # Проверяем, есть ли реплай (ответ на сообщение)
     if message.reply_to_message:
         target_id = message.reply_to_message.from_user.id
         target_user = await get_user(target_id)
         
-        # Если написали "подарить кольцо" (2 слова)
         if len(parts) == 2:
             gift_name = parts[1].lower()
             caption = ""
-        # Если написали "подарить кольцо Подпись" (3 слова)
         elif len(parts) >= 3:
             gift_name = parts[1].lower()
             caption = parts[2]
@@ -1639,9 +1726,7 @@ async def gift_send_cmd(message: Message):
             return
             
         target_name = target_user['nickname']
-        
     else:
-        # Если реплая нет, работаем по старой схеме (ищем по @нику)
         if len(parts) < 3:
             await message.answer("❌ Формат: <code>подарить @ник роза Подпись</code>\nИли ответь на сообщение и напиши: <code>подарить роза Подпись</code>")
             return
@@ -1649,7 +1734,6 @@ async def gift_send_cmd(message: Message):
         target_ident = parts[1]
         gift_name = parts[2].lower()
         
-        # Если есть подпись (4+ слова)
         split_all = message.text.split(maxsplit=3)
         caption = split_all[3] if len(split_all) >= 4 else ""
         
@@ -1665,7 +1749,6 @@ async def gift_send_cmd(message: Message):
             
         target_name = target_user['nickname']
 
-    # Дальше проверяем, существует ли такой подарок
     if gift_name not in GIFTS:
         await message.answer(f"❌ Такого подарка нет. Доступные: {', '.join(GIFTS.keys())}")
         return
@@ -1681,7 +1764,6 @@ async def gift_send_cmd(message: Message):
         await message.answer(f"❌ Не хватает монет. Нужно <b>{fmt(price)}</b>.")
         return
 
-    # Списываем и дарим
     await update_user(message.from_user.id, balance=u["balance"] - price)
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("INSERT INTO gifts (user_id, sender_id, name, caption, created_at) VALUES (?, ?, ?, ?, ?)", (target_id, message.from_user.id, gift_name, caption, now_iso()))
