@@ -106,6 +106,8 @@ SCHEMA = {
         "gender": "TEXT",
         "partner_id": "INTEGER",
         "last_child_attention": "TEXT",
+        "food": "INTEGER DEFAULT 0",
+        "drinks": "INTEGER DEFAULT 0",
     },
     "pets": {
         "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -428,6 +430,26 @@ BIZ_SHOP = {
 }
 
 # =========================================================
+# МАГАЗИН (ЕДА И НАПИТКИ)
+# =========================================================
+
+FOOD_SHOP = {
+    "шаурма":    ("🌯", 150, 15),
+    "пицца":     ("🍕", 300, 30),
+    "бургер":    ("🍔", 200, 20),
+    "суши":      ("🍣", 250, 25),
+    "яблоко":    ("🍎", 50,  5),
+}
+
+DRINK_SHOP = {
+    "вода":      ("💧", 20,  10),
+    "кола":      ("🥤", 100, 20),
+    "сок":       ("🧃", 80,  15),
+    "кофе":      ("☕", 150, 25),
+    "чай":       ("🍵", 60,  15),
+}
+
+# =========================================================
 # API ДЛЯ САЙТА (WEBAPP)
 # =========================================================
 
@@ -548,6 +570,8 @@ async def start_cmd(message: Message):
             "🏢 <b>бизнес</b> — карточка бизнеса\n"
             "🐾 <b>мои питомцы</b> — список питомцев\n"
             "🎁 <b>подарки</b> — подарки\n"
+            "🛒 <b>магазин</b> — еда и напитки\n"
+            "🍲 <b>запас</b> — твои запасы\n"
             "✏️ <b>ник НовыйНик</b> — сменить ник\n"
             "🖼 <b>аватарки</b> — аватарка (только в личке)\n"
             "💸 <b>перевод Ник Сумма</b>\n"
@@ -652,14 +676,12 @@ async def passport_cmd(message: Message):
         + "\n\n"
         + quote(
             "💬 <b>О себе:</b>\n"
-            "Привет! Меня зовут Аурорикс! Все вы знаете моего брата Нейта, "
-            "с ним приключилась не очень история, его историю можете узнать "
-            "у моего разработчика, спасибо!!"
+            "Привет, меня зовут Ауро, буду вам помогать в том, в чем попросите, "
+            "и также никогда не подводить вас."
         )
         + "\n\n"
         + quote(
             f"🎂 <b>Дата рождения:</b> {fmt_date_ru(BIRTH_DATE)}\n"
-            "🌀 <b>Меню:</b> <code>аурорикс</code>\n"
             "📞 <b>Отклик:</b> <code>ауро</code>"
         )
     )
@@ -909,13 +931,22 @@ async def child_action_callback(callback: CallbackQuery):
         return
         
     h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
+    u = await get_user(callback.from_user.id)
     
     if action == "feed":
+        if u["food"] <= 0:
+            await callback.answer("🍲 У тебя нет еды! Купи в магазине.", show_alert=True)
+            return
         h = 0
-        msg = f"🍲 Вы покормили {escape_html(child['name'])}. Голод утолен!"
+        await update_user(callback.from_user.id, food=u["food"] - 1)
+        msg = f"🍲 Вы покормили {escape_html(child['name'])}. Голод утолен! (-1 еда)"
     elif action == "drink":
+        if u["drinks"] <= 0:
+            await callback.answer("💧 У тебя нет напитков! Купи в магазине.", show_alert=True)
+            return
         t = 0
-        msg = f"💧 Вы напоили {escape_html(child['name'])}. Жажда утолена!"
+        await update_user(callback.from_user.id, drinks=u["drinks"] - 1)
+        msg = f"💧 Вы напоили {escape_html(child['name'])}. Жажда утолена! (-1 напиток)"
     elif action == "attention":
         msg = f"🤗 Вы уделили внимание {escape_html(child['name'])}!"
         await update_user(callback.from_user.id, last_child_attention=now_iso())
@@ -946,6 +977,72 @@ async def child_action_callback(callback: CallbackQuery):
         await callback.answer(msg, show_alert=True)
     except Exception:
         await callback.answer(msg, show_alert=True)
+
+# =========================================================
+# МАГАЗИН
+# =========================================================
+
+@dp.message(F.text.lower().in_({"магазин", "купить еду"}))
+async def shop_cmd(message: Message):
+    lines = ["🛒 <b>МАГАЗИН</b>", ""]
+    lines.append("🍔 <b>ЕДА:</b>")
+    for name, (emoji, price, val) in FOOD_SHOP.items():
+        lines.append(f"{emoji} <b>{name}</b> — {price} монет")
+    
+    lines.append("\n🥤 <b>НАПИТКИ:</b>")
+    for name, (emoji, price, val) in DRINK_SHOP.items():
+        lines.append(f"{emoji} <b>{name}</b> — {price} монет")
+        
+    lines.append("\n🛒 <b>Купить:</b> <code>купить еда Название</code> или <code>купить напиток Название</code>")
+    await message.answer(quote("\n".join(lines)))
+
+@dp.message(F.text.lower().startswith("купить еда ") | F.text.lower().startswith("купить напиток "))
+async def buy_food_cmd(message: Message):
+    parts = message.text.split()
+    if len(parts) < 3:
+        await message.answer("❌ Формат: <code>купить еда шаурма</code> или <code>купить напиток кола</code>")
+        return
+        
+    item_type = parts[1].lower()
+    item_name = parts[2].lower()
+    
+    u = await get_user(message.from_user.id)
+    
+    if item_type == "еда":
+        if item_name not in FOOD_SHOP:
+            await message.answer("❌ Такой еды нет в магазине.")
+            return
+        emoji, price, val = FOOD_SHOP[item_name]
+        if u["balance"] < price:
+            await message.answer(f"❌ Не хватает монет. Нужно {fmt(price)}.")
+            return
+        await update_user(message.from_user.id, balance=u["balance"] - price, food=u["food"] + 1)
+        await message.answer(f"✅ Ты купил {emoji} <b>{item_name}</b> за {fmt(price)} монет.\nЗапас еды: <b>{u['food'] + 1}</b>")
+        
+    elif item_type == "напиток":
+        if item_name not in DRINK_SHOP:
+            await message.answer("❌ Такого напитка нет в магазине.")
+            return
+        emoji, price, val = DRINK_SHOP[item_name]
+        if u["balance"] < price:
+            await message.answer(f"❌ Не хватает монет. Нужно {fmt(price)}.")
+            return
+        await update_user(message.from_user.id, balance=u["balance"] - price, drinks=u["drinks"] + 1)
+        await message.answer(f"✅ Ты купил {emoji} <b>{item_name}</b> за {fmt(price)} монет.\nЗапас напитков: <b>{u['drinks'] + 1}</b>")
+
+# =========================================================
+# ЗАПАС
+# =========================================================
+
+@dp.message(F.text.lower() == "запас")
+async def stock_cmd(message: Message):
+    u = await get_user(message.from_user.id)
+    await message.answer(
+        "🎒 <b>ВАШИ ЗАПАСЫ</b>\n\n"
+        f"🍲 Еда: <b>{u['food']}</b> шт.\n"
+        f"🥤 Напитки: <b>{u['drinks']}</b> шт.\n\n"
+        "💡 Купить: <code>магазин</code>"
+    )
 
 # =========================================================
 # ПРОФИЛЬ
