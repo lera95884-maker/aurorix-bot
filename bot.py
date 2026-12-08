@@ -37,7 +37,7 @@ AWARD_TITLE_MAX = 64
 AWARD_DESC_MAX = 200
 
 # =========================================================
-# ПРЕМИУМ ЭМОДЗИ (Пока пустые, если захочешь - вставишь ID)
+# ПРЕМИУМ ЭМОДЗИ
 # =========================================================
 
 PREMIUM_EMOJIS = {
@@ -456,7 +456,7 @@ BIZ_SHOP = {
 }
 
 # =========================================================
-# МАГАЗИН (ЕДА И НАПИТКИ)
+# МАГАЗИН
 # =========================================================
 
 FOOD_SHOP = {
@@ -947,7 +947,8 @@ async def my_children_cmd(message: Message):
         
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM children WHERE user_id=?", (message.from_user.id,))
+        # ОБНОВЛЕНО: Ищем детей, где ты создатель ИЛИ партнер
+        cur = await db.execute("SELECT * FROM children WHERE user_id=? OR parent2_id=?", (message.from_user.id, message.from_user.id))
         children = await cur.fetchall()
         
     if not children:
@@ -981,7 +982,8 @@ async def view_child_cmd(message: Message):
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM children WHERE user_id=? AND name=?", (message.from_user.id, child_name))
+        # ОБНОВЛЕНО: Ищем ребенка, если ты родитель
+        cur = await db.execute("SELECT * FROM children WHERE (user_id=? OR parent2_id=?) AND name=?", (message.from_user.id, message.from_user.id, child_name))
         child = await cur.fetchone()
         
     if not child:
