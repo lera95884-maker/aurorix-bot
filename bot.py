@@ -37,17 +37,18 @@ AWARD_TITLE_MAX = 64
 AWARD_DESC_MAX = 200
 
 # =========================================================
-# ПРЕМИУМ ЭМОДЗИ
+# ПРЕМИУМ ЭМОДЗИ (ВСТАВЛЕНЫ ТВОИ ID)
 # =========================================================
 
 PREMIUM_EMOJIS = {
-    "profile": "",
-    "money": "",
-    "crystal": "",
-    "star": "",
-    "heart": "",
-    "gift": "",
-    "snow": "",
+    "profile": "5386367538735104399", # Начало профиля
+    "money": "5287231198098117669",   # Деньги
+    "crystal": "",                    # Аурокристы (пока пусто)
+    "star": "",                       # Звезда (пока пусто)
+    "heart": "",                      # Сердце (пока пусто)
+    "gift": "",                       # Подарок (пока пусто)
+    "snow": "",                       # Снежинка (пока пусто)
+    "nick_tag": "5418115271267197333",# Ник (бирка)
 }
 
 def pe(key: str, fallback: str) -> str:
@@ -941,7 +942,10 @@ async def divorce_cmd(message: Message):
 @dp.message(F.text.lower() == "дети")
 async def my_children_cmd(message: Message):
     u = await get_user(message.from_user.id)
-    # Убрали проверку на брак для удобства
+    if not u["partner_id"]:
+        await message.answer("❌ Сначала нужно вступить в брак.")
+        return
+        
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM children WHERE user_id=? OR parent2_id=?", (message.from_user.id, message.from_user.id))
@@ -1161,14 +1165,13 @@ async def child_action_callback(callback: CallbackQuery):
         await callback.answer(msg, show_alert=True)
 
 # =========================================================
-# НОВЫЙ КРАСИВЫЙ ПРОФИЛЬ
+# НОВЫЙ КРАСИВЫЙ ПРОФИЛЬ (С ПРЕМИУМ ЭМОДЗИ)
 # =========================================================
 
 async def build_profile_text(user_id: int) -> str:
     u = await get_user(user_id)
     rank_name, to_next = get_rank(u["rating"])
     
-    # Получаем роль/статус
     role = "Пользователь"
     if is_admin(user_id):
         role = "Разработчик"
@@ -1179,21 +1182,23 @@ async def build_profile_text(user_id: int) -> str:
     if u["salary_blocked"]:
         status_text = "Должник"
     
-    # Форматируем ник с красивыми символами
     nick = escape_html(u['nickname'])
     
-    # Формируем красивый текст
+    p_start = pe("profile", "🎛️")
+    p_nick = pe("nick_tag", "🏷")
+    p_money = pe("money", "🪙")
+    
     text = (
-        f"🎛️🎛️🎛️\n\n"
+        f"{p_start}{p_start}{p_start}\n\n"
         f"<b>Полный профиль</b>\n\n"
-        f"🏷 <b>{nick}</b>\n\n"
+        f"{p_nick} <b>{nick}</b>\n\n"
         f"<blockquote>"
         f"🆔 <b>ID:</b> <code>{u['user_id']}</code> | 👤 <b>Юзер:</b> @{u['username'] or 'нет'}\n\n"
         f"📊 <b>Статусы</b>\n"
         f"👤 <b>Роль:</b> {role} | 🏷 <b>Статус:</b> {status_text}\n"
         f"⭐ <b>Соц. рейтинг:</b> {u['rating']}\n\n"
         f"💰 <b>Финансы</b>\n"
-        f"🪙 <b>Монеты:</b> {fmt(u['balance'])} | 💎 <b>Аурокристы:</b> {fmt(u['ncoins'])}\n"
+        f"{p_money} <b>Монеты:</b> {fmt(u['balance'])} | 💎 <b>Аурокристы:</b> {fmt(u['ncoins'])}\n"
         f"❄️ <b>Снежинки:</b> {u['snowflakes']} | 🎁 <b>Игрушки:</b> {u['toys']}\n"
         f"</blockquote>"
     )
@@ -1207,10 +1212,8 @@ def profile_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
 @dp.message(F.text.lower().in_({"профиль", "я", "мой профиль"}))
 async def profile_cmd(message: Message):
-    # Сохраняем кулдаун на внимание ребенка
     await check_child_attention(message.from_user.id)
     
-    # Генерируем текст
     text = await build_profile_text(message.from_user.id)
     kb = profile_keyboard(message.from_user.id)
     
@@ -1237,7 +1240,6 @@ async def profile_bio_cb(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "profile:settings")
 async def profile_settings_cb(callback: CallbackQuery):
-    # Можно перенаправить на команду или показать список настроек
     await callback.message.answer(
         "⚙️ <b>Дополнительное управление:</b>\n\n"
         "Здесь вы можете изменить:\n"
@@ -1279,8 +1281,6 @@ async def rating_cmd(message: Message):
         f"🎖 Ранг: <b>{rank_name}</b>\n"
         f"📈 До след. ранга: <b>{to_next if to_next else '—'}</b>"
     )
-
-# ... (Остальные команды оставляем без изменений)
 
 # =========================================================
 # НАГРАДЫ
