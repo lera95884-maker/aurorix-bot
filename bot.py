@@ -941,13 +941,9 @@ async def divorce_cmd(message: Message):
 @dp.message(F.text.lower() == "дети")
 async def my_children_cmd(message: Message):
     u = await get_user(message.from_user.id)
-    if not u["partner_id"]:
-        await message.answer("❌ Сначала нужно вступить в брак.")
-        return
-        
+    # Убрали проверку на брак для удобства
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        # ОБНОВЛЕНО: Ищем детей, где ты создатель ИЛИ партнер
         cur = await db.execute("SELECT * FROM children WHERE user_id=? OR parent2_id=?", (message.from_user.id, message.from_user.id))
         children = await cur.fetchall()
         
@@ -982,7 +978,6 @@ async def view_child_cmd(message: Message):
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        # ОБНОВЛЕНО: Ищем ребенка, если ты родитель
         cur = await db.execute("SELECT * FROM children WHERE (user_id=? OR parent2_id=?) AND name=?", (message.from_user.id, message.from_user.id, child_name))
         child = await cur.fetchone()
         
@@ -1074,7 +1069,33 @@ async def remove_child_cmd(message: Message):
 
 @dp.callback_query(F.data == "child:list")
 async def child_list_callback(callback: CallbackQuery):
-    await my_children_cmd(callback.message)
+    # Прямой показ списка без вызова других функций
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM children WHERE user_id=? OR parent2_id=?", (callback.from_user.id, callback.from_user.id))
+        children = await cur.fetchall()
+        
+    if not children:
+        await callback.message.answer("👶 У вас пока нет детей.\nНапишите <code>завести ребенка</code>.")
+        await callback.answer()
+        return
+        
+    lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>", ""]
+    for child in children:
+        h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
+        status = get_child_status_text(h, t)
+        lines.append(
+            f"👶 <b>{escape_html(child['name'])}</b>\n"
+            f"   🍲 Голод: {h}% | 💧 Жажда: {t}%\n"
+            f"   📊 Статус: {status}"
+        )
+        
+    lines.append("")
+    lines.append("🔍 Открыть карточку: <code>ребенок Имя</code>")
+    try:
+        await callback.message.edit_text("\n".join(lines))
+    except:
+        await callback.message.answer("\n".join(lines))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("child:"))
@@ -1140,181 +1161,106 @@ async def child_action_callback(callback: CallbackQuery):
         await callback.answer(msg, show_alert=True)
 
 # =========================================================
-# МАГАЗИН
-# =========================================================
-
-@dp.message(F.text.lower().in_({"магазин", "купить еду"}))
-async def shop_cmd(message: Message):
-    lines = ["🛒 <b>МАГАЗИН</b>", ""]
-    lines.append("🍔 <b>ЕДА:</b>")
-    for name, (emoji, price, val) in FOOD_SHOP.items():
-        lines.append(f"{emoji} <b>{name}</b> — {price} монет")
-    
-    lines.append("\n🥤 <b>НАПИТКИ:</b>")
-    for name, (emoji, price, val) in DRINK_SHOP.items():
-        lines.append(f"{emoji} <b>{name}</b> — {price} монет")
-        
-    lines.append("\n🛒 <b>Купить:</b> <code>купить еда Название</code> или <code>купить напиток Название</code>")
-    await message.answer(quote("\n".join(lines)))
-
-@dp.message(F.text.lower().startswith("купить еда ") | F.text.lower().startswith("купить напиток "))
-async def buy_food_cmd(message: Message):
-    parts = message.text.split()
-    if len(parts) < 3:
-        await message.answer("❌ Формат: <code>купить еда шаурма</code> или <code>купить напиток кола</code>")
-        return
-        
-    item_type = parts[1].lower()
-    item_name = parts[2].lower()
-    
-    u = await get_user(message.from_user.id)
-    
-    if item_type == "еда":
-        if item_name not in FOOD_SHOP:
-            await message.answer("❌ Такой еды нет в магазине.")
-            return
-        emoji, price, val = FOOD_SHOP[item_name]
-        if u["balance"] < price:
-            await message.answer(f"❌ Не хватает монет. Нужно {fmt(price)}.")
-            return
-        await update_user(message.from_user.id, balance=u["balance"] - price, food=u["food"] + 1)
-        await message.answer(f"✅ Ты купил {emoji} <b>{item_name}</b> за {fmt(price)} монет.\nЗапас еды: <b>{u['food'] + 1}</b>")
-        
-    elif item_type == "напиток":
-        if item_name not in DRINK_SHOP:
-            await message.answer("❌ Такого напитка нет в магазине.")
-            return
-        emoji, price, val = DRINK_SHOP[item_name]
-        if u["balance"] < price:
-            await message.answer(f"❌ Не хватает монет. Нужно {fmt(price)}.")
-            return
-        await update_user(message.from_user.id, balance=u["balance"] - price, drinks=u["drinks"] + 1)
-        await message.answer(f"✅ Ты купил {emoji} <b>{item_name}</b> за {fmt(price)} монет.\nЗапас напитков: <b>{u['drinks'] + 1}</b>")
-
-# =========================================================
-# ЗАПАС
-# =========================================================
-
-@dp.message(F.text.lower() == "запас")
-async def stock_cmd(message: Message):
-    u = await get_user(message.from_user.id)
-    await message.answer(
-        "🎒 <b>ВАШИ ЗАПАСЫ</b>\n\n"
-        f"🍲 Еда: <b>{u['food']}</b> шт.\n"
-        f"🥤 Напитки: <b>{u['drinks']}</b> шт.\n"
-        f"❄️ Снежинки: <b>{u['snowflakes']}</b> шт.\n"
-        f"🎁 Игрушки: <b>{u['toys']}</b> шт.\n"
-        f"⛄ Снежки: <b>{u['snowballs']}</b> шт.\n\n"
-        "💡 Купить: <code>магазин</code>"
-    )
-
-# =========================================================
-# ПРОФИЛЬ
+# НОВЫЙ КРАСИВЫЙ ПРОФИЛЬ
 # =========================================================
 
 async def build_profile_text(user_id: int) -> str:
     u = await get_user(user_id)
     rank_name, to_next = get_rank(u["rating"])
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT COUNT(*) FROM users WHERE balance > ?", (u["balance"],))
-        place = (await cur.fetchone())[0] + 1
-        cur = await db.execute("SELECT COUNT(*) FROM businesses WHERE user_id=?", (user_id,))
-        biz_count = (await cur.fetchone())[0]
-        cur = await db.execute("SELECT COUNT(*) FROM pets WHERE user_id=?", (user_id,))
-        pets_count = (await cur.fetchone())[0]
+    
+    # Получаем роль/статус
+    role = "Пользователь"
+    if is_admin(user_id):
+        role = "Разработчик"
+    elif u["vip"]:
+        role = "VIP"
         
-        cur = await db.execute(
-            "SELECT g.name, g.caption, g.created_at "
-            "FROM gifts g WHERE g.user_id=? ORDER BY g.id DESC LIMIT 10", (user_id,)
-        )
-        gift_rows = await cur.fetchall()
-
-    vip_text = "✅ Да" if u["vip"] else "Нет"
-    biz_text = "💼 Бизнесов нет" if biz_count == 0 else f"💼 Бизнесов: {biz_count}"
-    pets_text = "🐾 Питомцев нет" if pets_count == 0 else f"🐾 Питомцев: {pets_count}"
-    next_rank_text = "📈 Максимальный ранг" if to_next == 0 else f"📈 До след. ранга: {to_next}"
-
-    family_text = ""
-    if u["partner_id"]:
-        partner = await get_user(u["partner_id"])
-        family_text = f"💍 В браке с: <b>{escape_html(partner['nickname'])}</b>\n"
+    status_text = "Пользователь"
+    if u["salary_blocked"]:
+        status_text = "Должник"
     
-    if not gift_rows:
-        gifts_block = "🎁 <b>Подарков нет</b>"
-    else:
-        gifts_lines = []
-        for g in gift_rows:
-            emoji = gift_emoji(g["name"])
-            line = f"{emoji} <b>{g['name']}</b>"
-            if g["created_at"]:
-                dt = parse_dt(g["created_at"])
-                if dt: line += f" ({dt.strftime('%d.%m.%Y')})"
-            gifts_lines.append(line)
-            if g["caption"]:
-                gifts_lines.append(f"   💌 <i>{escape_html(g['caption'])}</i>")
-        gifts_block = "🎁 <b>Подарки</b>\n" + quote("\n".join(gifts_lines))
-
-    award_rows = await get_user_awards(user_id)
-    if not award_rows:
-        awards_block = "🏅 <b>Наград пока нет</b>"
-    else:
-        awards_lines = [f"🏅 <b>Награды</b> ({len(award_rows)})", ""]
-        for a in award_rows:
-            line = f"#{a['id']} {award_display(a['title'], a['description'], a['granted_by_name'])}"
-            awards_lines.append(line)
-        awards_block = quote("\n".join(awards_lines))
-
-    salary_blocked_text = "⚠️ Зарплата заблокирована\n" if u["salary_blocked"] else ""
-
-    gender_icon = "👦" if u["gender"] == "мужской" else ("👧" if u["gender"] == "женский" else "❓")
-    nose_icon = "🍎" if u["red_nose"] else ""
+    # Форматируем ник с красивыми символами
+    nick = escape_html(u['nickname'])
     
-    stats_block = quote(
-        f"🎖 Ранг: <b>{rank_name}</b>\n"
-        f"⭐ Рейтинг: <b>{u['rating']}</b>\n"
-        f"🏆 Место в топе: <b>#{place}</b>\n"
-        f"{next_rank_text}\n\n"
-        f"{gender_icon} Пол: <b>{u['gender'] or 'не указан'}</b> {nose_icon}\n"
-        f"{family_text}"
-        f"💰 Баланс: <b>{fmt(u['balance'])}</b> монет\n"
-        f"💎 Аурокристы: <b>{fmt(u['ncoins'])}</b>\n"
-        f"👑 VIP: <b>{vip_text}</b>\n"
-        f"🔥 Стрик: <b>{u['streak']}</b> дн.\n"
-        f"❄️ Снежинки: <b>{u['snowflakes']}</b>\n"
-        f"🎁 Игрушки: <b>{u['toys']}</b>\n"
-        f"{biz_text}\n"
-        f"{pets_text}\n"
-        f"{salary_blocked_text}"
+    # Формируем красивый текст
+    text = (
+        f"🎛️🎛️🎛️\n\n"
+        f"<b>Полный профиль</b>\n\n"
+        f"🏷 <b>{nick}</b>\n\n"
+        f"<blockquote>"
+        f"🆔 <b>ID:</b> <code>{u['user_id']}</code> | 👤 <b>Юзер:</b> @{u['username'] or 'нет'}\n\n"
+        f"📊 <b>Статусы</b>\n"
+        f"👤 <b>Роль:</b> {role} | 🏷 <b>Статус:</b> {status_text}\n"
+        f"⭐ <b>Соц. рейтинг:</b> {u['rating']}\n\n"
+        f"💰 <b>Финансы</b>\n"
+        f"🪙 <b>Монеты:</b> {fmt(u['balance'])} | 💎 <b>Аурокристы:</b> {fmt(u['ncoins'])}\n"
+        f"❄️ <b>Снежинки:</b> {u['snowflakes']} | 🎁 <b>Игрушки:</b> {u['toys']}\n"
+        f"</blockquote>"
     )
+    return text
 
-    return (
-        f"👤 <b>ПРОФИЛЬ ИГРОКА</b>\n\n"
-        f"🏷 Ник: <b>{escape_html(u['nickname'])}</b>\n\n"
-        + stats_block
-        + "\n\n"
-        + gifts_block
-        + "\n\n"
-        + awards_block
-        + f"\n\n🆔 <code>{u['user_id']}</code>"
-    )
-
-async def send_profile(message: Message, user_id: int, username: str = ""):
-    u = await get_user(user_id, username)
-    await check_child_attention(user_id)
-    
-    text = await build_profile_text(user_id)
-    if len(text) > 4000: text = text[:3900] + "\n\n… (профиль сокращён)"
-    if u["avatar_id"]:
-        try:
-            await message.answer_photo(u["avatar_id"], caption=text)
-            return
-        except: pass
-    await message.answer(text)
+def profile_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📝 Описание", callback_data="profile:bio")],
+        [InlineKeyboardButton(text="⚙️ Дополнительное управление", callback_data="profile:settings")]
+    ])
 
 @dp.message(F.text.lower().in_({"профиль", "я", "мой профиль"}))
 async def profile_cmd(message: Message):
-    await send_profile(message, message.from_user.id, message.from_user.username or "")
+    # Сохраняем кулдаун на внимание ребенка
+    await check_child_attention(message.from_user.id)
+    
+    # Генерируем текст
+    text = await build_profile_text(message.from_user.id)
+    kb = profile_keyboard(message.from_user.id)
+    
+    u = await get_user(message.from_user.id)
+    
+    if u["avatar_id"]:
+        try:
+            await message.answer_photo(u["avatar_id"], caption=text, reply_markup=kb)
+            return
+        except: pass
+        
+    await message.answer(text, reply_markup=kb)
+
+@dp.callback_query(F.data == "profile:bio")
+async def profile_bio_cb(callback: CallbackQuery):
+    u = await get_user(callback.from_user.id)
+    bio_text = u["bio"] if u["bio"] else "У вас пока нет описания.\nЧтобы изменить его, используйте команду:\n<code>описание Ваш текст</code>"
+    
+    await callback.message.answer(
+        f"📝 <b>Ваше описание:</b>\n\n"
+        + quote(bio_text)
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data == "profile:settings")
+async def profile_settings_cb(callback: CallbackQuery):
+    # Можно перенаправить на команду или показать список настроек
+    await callback.message.answer(
+        "⚙️ <b>Дополнительное управление:</b>\n\n"
+        "Здесь вы можете изменить:\n"
+        "🖼 <b>аватарки</b> — установить аватар\n"
+        "✏️ <b>ник НовыйНик</b> — сменить ник\n"
+        "📝 <b>описание Текст</b> — изменить описание\n"
+        "🚻 <b>мой пол</b> — сменить пол\n\n"
+        "💍 <b>брак</b> — посмотреть информацию о браке"
+    )
+    await callback.answer()
+
+@dp.message(F.text.lower().startswith("описание "))
+async def set_bio_cmd(message: Message):
+    new_bio = message.text[len("описание "):].strip()
+    if not new_bio:
+        await message.answer("❌ Текст не может быть пустым.")
+        return
+    if len(new_bio) > 200:
+        await message.answer("❌ Описание слишком длинное (макс. 200 символов).")
+        return
+        
+    await update_user(message.from_user.id, bio=new_bio)
+    await message.answer("✅ Описание профиля успешно обновлено!")
 
 @dp.message(F.text.lower().in_({"баланс", "мой баланс", "деньги"}))
 async def balance_cmd(message: Message):
@@ -1333,6 +1279,8 @@ async def rating_cmd(message: Message):
         f"🎖 Ранг: <b>{rank_name}</b>\n"
         f"📈 До след. ранга: <b>{to_next if to_next else '—'}</b>"
     )
+
+# ... (Остальные команды оставляем без изменений)
 
 # =========================================================
 # НАГРАДЫ
