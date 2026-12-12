@@ -110,7 +110,7 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 # =========================================================
-# СХЕМА БД (ДОБАВЛЕНА ТАБЛИЦА НАСТРОЕК ЧАТОВ)
+# СХЕМА БД
 # =========================================================
 
 SCHEMA = {
@@ -199,7 +199,6 @@ SCHEMA = {
         "born_at": "TEXT",
         "last_update": "TEXT",
     },
-    # НОВАЯ ТАБЛИЦА ДЛЯ НАСТРОЕК ГРУПП
     "chat_settings": {
         "chat_id": "INTEGER PRIMARY KEY",
         "greeting_text": "TEXT",
@@ -277,10 +276,11 @@ def check_caption(caption: str):
     return None
 
 # =========================================================
-# ФОНОВЫЕ ЗАДАЧИ
+# ФОНОВЫЕ ЗАДАЧИ (АВТО-ДОХОД, НАЛОГИ И ДЕТИ)
 # =========================================================
 
 async def background_tasks():
+    """Каждую минуту проверяет бизнесы, начисляет доход, списывает налоги и обновляет детей"""
     while True:
         try:
             async with aiosqlite.connect(DB_PATH) as db:
@@ -296,6 +296,7 @@ async def background_tasks():
                 salary_per_hour = int(882 * (level ** 2))
                 tax_amount = int(10.5 * (level ** 2))
                 
+                # 1. Начисление дохода
                 if u["biz_tax_paid"]:
                     last_sal = parse_dt(u["biz_last_salary"])
                     if last_sal:
@@ -310,6 +311,7 @@ async def background_tasks():
                                 biz_last_salary=now_iso()
                             )
                 
+                # 2. Списание налога (раз в 2 часа)
                 last_tax = parse_dt(u["biz_last_tax"])
                 if last_tax and now - last_tax > timedelta(hours=2):
                     if u["balance"] >= tax_amount:
@@ -326,6 +328,7 @@ async def background_tasks():
                                 await bot.send_message(user_id, "⚠️ <b>Внимание!</b> У тебя не хватает монет на оплату налога. Бизнес приостановлен.")
                             except: pass
 
+            # 3. Обновление детей (реальное время)
             async with aiosqlite.connect(DB_PATH) as db:
                 db.row_factory = aiosqlite.Row
                 cur = await db.execute("SELECT * FROM children")
@@ -653,7 +656,7 @@ bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTM
 dp = Dispatcher()
 
 # =========================================================
-# МЕНЕДЖЕР (НОВОЕ)
+# МЕНЕДЖЕР
 # =========================================================
 
 @dp.message(Command("приветствие"))
@@ -662,7 +665,6 @@ async def set_greeting_cmd(message: Message):
         await message.answer("❌ Эту команду нужно использовать в группе, где ты хочешь изменить приветствие.")
         return
         
-    # Проверяем, что отправитель — админ
     member = await message.chat.get_member(message.from_user.id)
     if member.status not in ("creator", "administrator"):
         await message.answer("❌ Только администраторы могут менять приветствие.")
@@ -684,7 +686,6 @@ async def set_greeting_cmd(message: Message):
 
 @dp.message(F.new_chat_members)
 async def new_member_greeting(message: Message):
-    # Бот не должен приветствовать сам себя
     if message.new_chat_members[0].is_bot and message.new_chat_members[0].id == bot.id:
         return
         
@@ -2225,6 +2226,10 @@ async def main():
     # Запускаем фоновые задачи
     asyncio.create_task(background_tasks())
     print("✅ Бот Аурорикс запущен (менеджер + игры)")
+    
+    # Ждем 5 секунд, чтобы бот подключился к Telegram
+    await asyncio.sleep(5) 
+    
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
