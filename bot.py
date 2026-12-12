@@ -37,34 +37,31 @@ AWARD_TITLE_MAX = 64
 AWARD_DESC_MAX = 200
 
 # =========================================================
-# ПРЕМИУМ ЭМОДЗИ (ВСЕ ID ВСТАВЛЕНЫ)
+# ПРЕМИУМ ЭМОДЗИ
 # =========================================================
 
 PREMIUM_EMOJIS = {
-    # Профиль
-    "start_profile": "5386367538735104399", # Начало профиля
-    "nick_tag": "5418115271267197333",     # Ник (бирка)
-    "statuses": "5231200819986047254",     # Статусы
-    "status_item": "5418115271267197333",  # Статус (внутри)
-    "social_rating": "5424972470023104089",# Соц рейтинг
-    "finance": "5350452584119279096",      # Финансы
-    "crystal": "5309958691854754293",      # Аурокристы
-    "snow": "5449449325434266744",         # Снежинки
-    "toys": "5449800250032143374",         # Игрушки
-    "money": "5287231198098117669",        # Деньги (монеты)
-
-    # Меню
-    "passport": "5418115271267197333",     # Паспорт ауро
-    "profile": "5361741454685256344",      # Профиль
-    "balance": "5350452584119279096",      # Баланс
-    "rating": "5449683594425410231",       # Рейтинг
-    "awards": "5440539497383087970",       # Награды
-    "bonus": "5325547803936572038",        # Бонус
-    "work": "5317051834639071081",         # Работа
-    "salary": "5233648710826626283",       # Зарплата
-    "farm": "5228981786477881645",         # Фарм
-    "gender": "5429564911048992647",       # Мой пол
-    "marriage": "5402100905883488232",     # Брак
+    "start_profile": "5386367538735104399",
+    "nick_tag": "5418115271267197333",
+    "statuses": "5231200819986047254",
+    "status_item": "5418115271267197333",
+    "social_rating": "5424972470023104089",
+    "finance": "5350452584119279096",
+    "crystal": "5309958691854754293",
+    "snow": "5449449325434266744",
+    "toys": "5449800250032143374",
+    "money": "5287231198098117669",
+    "passport": "5418115271267197333",
+    "profile": "5361741454685256344",
+    "balance": "5350452584119279096",
+    "rating": "5449683594425410231",
+    "awards": "5440539497383087970",
+    "bonus": "5325547803936572038",
+    "work": "5317051834639071081",
+    "salary": "5233648710826626283",
+    "farm": "5228981786477881645",
+    "gender": "5429564911048992647",
+    "marriage": "5402100905883488232",
 }
 
 def pe(key: str, fallback: str) -> str:
@@ -113,7 +110,7 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 # =========================================================
-# СХЕМА БД
+# СХЕМА БД (ДОБАВЛЕНА ТАБЛИЦА НАСТРОЕК ЧАТОВ)
 # =========================================================
 
 SCHEMA = {
@@ -142,6 +139,7 @@ SCHEMA = {
         "biz_tax_paid": "INTEGER DEFAULT 1",
         "gender": "TEXT",
         "partner_id": "INTEGER",
+        "marriage_date": "TEXT",
         "last_child_attention": "TEXT",
         "food": "INTEGER DEFAULT 0",
         "drinks": "INTEGER DEFAULT 0",
@@ -200,6 +198,11 @@ SCHEMA = {
         "thirst": "INTEGER DEFAULT 0",
         "born_at": "TEXT",
         "last_update": "TEXT",
+    },
+    # НОВАЯ ТАБЛИЦА ДЛЯ НАСТРОЕК ГРУПП
+    "chat_settings": {
+        "chat_id": "INTEGER PRIMARY KEY",
+        "greeting_text": "TEXT",
     },
 }
 
@@ -274,32 +277,93 @@ def check_caption(caption: str):
     return None
 
 # =========================================================
+# ФОНОВЫЕ ЗАДАЧИ
+# =========================================================
+
+async def background_tasks():
+    while True:
+        try:
+            async with aiosqlite.connect(DB_PATH) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM users")
+                users = await cur.fetchall()
+                
+            now = datetime.now()
+            
+            for u in users:
+                user_id = u["user_id"]
+                level = u["biz_level"] or 1
+                salary_per_hour = int(882 * (level ** 2))
+                tax_amount = int(10.5 * (level ** 2))
+                
+                if u["biz_tax_paid"]:
+                    last_sal = parse_dt(u["biz_last_salary"])
+                    if last_sal:
+                        mins_passed = int((now - last_sal).total_seconds() / 60)
+                        if mins_passed > 0:
+                            earned = int((salary_per_hour / 60) * mins_passed)
+                            new_balance = cap_balance(u["balance"] + earned)
+                            await update_user(
+                                user_id,
+                                balance=new_balance,
+                                total_earned=u["total_earned"] + earned,
+                                biz_last_salary=now_iso()
+                            )
+                
+                last_tax = parse_dt(u["biz_last_tax"])
+                if last_tax and now - last_tax > timedelta(hours=2):
+                    if u["balance"] >= tax_amount:
+                        await update_user(
+                            user_id,
+                            balance=u["balance"] - tax_amount,
+                            biz_tax_paid=1,
+                            biz_last_tax=now_iso()
+                        )
+                    else:
+                        if u["biz_tax_paid"]:
+                            await update_user(user_id, biz_tax_paid=0)
+                            try:
+                                await bot.send_message(user_id, "⚠️ <b>Внимание!</b> У тебя не хватает монет на оплату налога. Бизнес приостановлен.")
+                            except: pass
+
+            async with aiosqlite.connect(DB_PATH) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM children")
+                children = await cur.fetchall()
+
+            for child in children:
+                last_upd = parse_dt(child["last_update"])
+                if not last_upd: continue
+                mins_passed = int((now - last_upd).total_seconds() / 60)
+                
+                if mins_passed > 0:
+                    h_add = 0
+                    t_add = 0
+                    for _ in range(mins_passed):
+                        if random.random() < 0.1:
+                            h_add += random.randint(1, 2)
+                        if random.random() < 0.15: 
+                            t_add += random.randint(1, 3)
+                            
+                    if h_add > 0 or t_add > 0:
+                        new_h = min(100, child["hunger"] + h_add)
+                        new_t = min(100, child["thirst"] + t_add)
+                        await db.execute("UPDATE children SET hunger=?, thirst=?, last_update=? WHERE id=?", 
+                                         (new_h, new_t, now_iso(), child["id"]))
+            async with aiosqlite.connect(DB_PATH) as db:
+                await db.commit()
+                            
+        except Exception as e:
+            print(f"[Background Error] {e}")
+            
+        await asyncio.sleep(60)
+
+# =========================================================
 # СЕМЬЯ И ДЕТИ
 # =========================================================
 
-def calc_child_stats(hunger: int, thirst: int, last_update_str: str):
-    last = parse_dt(last_update_str)
-    if not last: return min(100, hunger), min(100, thirst)
-    
-    now = datetime.now()
-    minutes_passed = int((now - last).total_seconds() / 60)
-    if minutes_passed <= 0: return hunger, thirst
-    
-    h_add = 0
-    t_add = 0
-    for _ in range(minutes_passed // 10):
-        h_add += random.randint(1, 3)
-        t_add += random.randint(1, 4)
-    
-    return min(100, hunger + h_add), min(100, thirst + t_add)
-
-def get_child_status_text(hunger: int, thirst: int) -> str:
-    if hunger > 80 or thirst > 80: return "😭 Плачет от голода и жажды!"
-    elif hunger > 50 or thirst > 50: return "😟 Голоден и хочет пить."
-    return "😊 Счастлив и сыт."
-
 def build_child_full_text(child_row, p1_name: str, p2_name: str) -> str:
-    h, t = calc_child_stats(child_row["hunger"], child_row["thirst"], child_row["last_update"])
+    h, t = child_row["hunger"], child_row["thirst"]
     born = parse_dt(child_row["born_at"])
     
     if not born:
@@ -313,6 +377,10 @@ def build_child_full_text(child_row, p1_name: str, p2_name: str) -> str:
     gender_icon = "♂️" if child_row["gender"] == "мужской" else "♀️"
     gender_text = "Мужской" if child_row["gender"] == "мужской" else "Женский"
     
+    status = "😊 Счастлив и сыт."
+    if h > 80 or t > 80: status = "😭 Плачет от голода и жажды!"
+    elif h > 50 or t > 50: status = "😟 Голоден и хочет пить."
+    
     return (
         f"👶 <b>Информация о ребёнке</b>\n\n"
         f"🍼 <b>Имя:</b> {escape_html(child_row['name'])}\n"
@@ -320,7 +388,8 @@ def build_child_full_text(child_row, p1_name: str, p2_name: str) -> str:
         f"⏳ <b>Возраст:</b> {age_text}\n"
         f"🚻 <b>Пол:</b> {gender_text} {gender_icon}\n"
         f"🍲 <b>Голод:</b> {h}%\n"
-        f"💧 <b>Жажда:</b> {t}%\n\n"
+        f"💧 <b>Жажда:</b> {t}%\n"
+        f"📊 <b>Статус:</b> {status}\n\n"
         f"👨‍👩‍👦 <b>Родители:</b>\n"
         f"1. {escape_html(p1_name)}\n"
         f"2. {escape_html(p2_name)}"
@@ -584,6 +653,58 @@ bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTM
 dp = Dispatcher()
 
 # =========================================================
+# МЕНЕДЖЕР (НОВОЕ)
+# =========================================================
+
+@dp.message(Command("приветствие"))
+async def set_greeting_cmd(message: Message):
+    if message.chat.type == ChatType.PRIVATE:
+        await message.answer("❌ Эту команду нужно использовать в группе, где ты хочешь изменить приветствие.")
+        return
+        
+    # Проверяем, что отправитель — админ
+    member = await message.chat.get_member(message.from_user.id)
+    if member.status not in ("creator", "administrator"):
+        await message.answer("❌ Только администраторы могут менять приветствие.")
+        return
+        
+    text = message.text[len("приветствие "):].strip()
+    if not text:
+        await message.answer("❌ Формат: <code>приветствие Ваш текст</code>\nИспользуйте <code>{name}</code>, чтобы вставить имя пользователя.")
+        return
+        
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO chat_settings (chat_id, greeting_text) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET greeting_text=excluded.greeting_text",
+            (message.chat.id, text)
+        )
+        await db.commit()
+        
+    await message.answer(f"✅ Приветствие обновлено!\n\nТекст: {escape_html(text)}")
+
+@dp.message(F.new_chat_members)
+async def new_member_greeting(message: Message):
+    # Бот не должен приветствовать сам себя
+    if message.new_chat_members[0].is_bot and message.new_chat_members[0].id == bot.id:
+        return
+        
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM chat_settings WHERE chat_id=?", (message.chat.id,))
+        settings = await cur.fetchone()
+        
+    new_member = message.new_chat_members[0]
+    name = new_member.full_name or "друг"
+    mention = f"@{new_member.username}" if new_member.username else name
+    
+    if settings and settings["greeting_text"]:
+        text = settings["greeting_text"].replace("{name}", mention)
+    else:
+        text = f"👋 Привет, {mention}! Добро пожаловать в <b>Aurorix</b>!"
+        
+    await message.answer(text)
+
+# =========================================================
 # СТАРТ И МЕНЮ
 # =========================================================
 
@@ -592,7 +713,6 @@ async def start_cmd(message: Message):
     u = await get_user(message.from_user.id, message.from_user.username or "")
     name = u["nickname"] or message.from_user.first_name
     
-    # Красивое меню с эмодзи
     p_passport = pe("passport", "📔")
     p_profile = pe("profile", "👤")
     p_balance = pe("balance", "🪙")
@@ -919,12 +1039,18 @@ async def my_marriage_cmd(message: Message):
     
     partner = await get_user(u["partner_id"])
     async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute("SELECT COUNT(*) FROM children WHERE user_id=?", (message.from_user.id,))
+        cur = await db.execute("SELECT COUNT(*) FROM children WHERE user_id=? OR parent2_id=?", (message.from_user.id, message.from_user.id))
         kids = (await cur.fetchone())[0]
+
+    m_date = parse_dt(u["marriage_date"])
+    date_text = ""
+    if m_date:
+        duration = datetime.now() - m_date
+        date_text = f"\n📅 <b>Вместе уже:</b> {fmt_duration(duration)} (с {fmt_date_ru(m_date)})"
 
     await message.answer(
         f"💍 <b>Твой брак</b>\n\n"
-        f"❤️ Партнер: <b>{escape_html(partner['nickname'])}</b>\n"
+        f"❤️ Партнер: <b>{escape_html(partner['nickname'])}</b>{date_text}\n"
         f"👶 Детей: <b>{kids}</b>"
     )
 
@@ -952,8 +1078,8 @@ async def propose_marriage_cmd(message: Message):
         await message.answer("❌ У вас обоих должен быть указан пол! Напишите <code>мой пол</code>.")
         return
 
-    await update_user(message.from_user.id, partner_id=target_id)
-    await update_user(target_id, partner_id=message.from_user.id)
+    await update_user(message.from_user.id, partner_id=target_id, marriage_date=now_iso())
+    await update_user(target_id, partner_id=message.from_user.id, marriage_date=now_iso())
 
     await message.answer(
         f"🎉 <b>Свадьба!</b>\n\n"
@@ -969,8 +1095,8 @@ async def divorce_cmd(message: Message):
         return
     
     partner_id = u["partner_id"]
-    await update_user(message.from_user.id, partner_id=None)
-    await update_user(partner_id, partner_id=None)
+    await update_user(message.from_user.id, partner_id=None, marriage_date=None)
+    await update_user(partner_id, partner_id=None, marriage_date=None)
     
     await message.answer("💔 Вы развелись. Теперь вы свободные люди.")
     try: await bot.send_message(partner_id, "💔 Ваш партнер подал на развод. Вы снова свободны.")
@@ -996,30 +1122,24 @@ async def my_children_cmd(message: Message):
         await message.answer("👶 У вас пока нет детей.\nНапишите <code>завести ребенка</code>.")
         return
         
-    lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>", ""]
+    lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>"]
     for child in children:
-        h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
-        status = get_child_status_text(h, t)
         lines.append(
-            f"👶 <b>{escape_html(child['name'])}</b>\n"
-            f"   🍲 Голод: {h}% | 💧 Жажда: {t}%\n"
-            f"   📊 Статус: {status}"
+            f"\n👶 <b>{escape_html(child['name'])}</b>\n"
+            f"   🍲 Голод: {child['hunger']}% | 💧 Жажда: {child['thirst']}%"
         )
         
-    lines.append("")
-    lines.append("🔍 Открыть карточку: <code>ребенок Имя</code>")
-    await message.answer("\n".join(lines))
+    kb_buttons = []
+    for child in children:
+        kb_buttons.append([InlineKeyboardButton(text=f"📋 Карточка {child['name']}", callback_data=f"child:view:{child['id']}")])
+        
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_buttons)
+    await message.answer("\n".join(lines), reply_markup=kb)
 
 @dp.message(F.text.lower().startswith("ребенок ") & ~F.text.lower().startswith("ребенок и"))
-async def view_child_cmd(message: Message):
+async def view_child_by_name_cmd(message: Message):
     child_name = message.text[len("ребенок "):].strip()
-    if not child_name:
-        return
-
-    u = await get_user(message.from_user.id)
-    if not u["partner_id"]:
-        await message.answer("❌ Сначала нужно вступить в брак.")
-        return
+    if not child_name: return
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -1036,6 +1156,29 @@ async def view_child_cmd(message: Message):
 
     text = build_child_full_text(child, p1["nickname"], p2_name)
     await message.answer(text, reply_markup=child_keyboard(child["id"], show_back=True))
+
+@dp.callback_query(F.data.startswith("child:view:"))
+async def child_view_callback(callback: CallbackQuery):
+    child_id = int(callback.data.split(":")[2])
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM children WHERE id=?", (child_id,))
+        child = await cur.fetchone()
+        
+    if not child:
+        await callback.answer("Ребенок не найден.", show_alert=True)
+        return
+
+    p1 = await get_user(child["user_id"])
+    p2 = await get_user(child["parent2_id"]) if child["parent2_id"] else None
+    p2_name = p2["nickname"] if p2 else "Неизвестно"
+
+    text = build_child_full_text(child, p1["nickname"], p2_name)
+    try:
+        await callback.message.edit_text(text, reply_markup=child_keyboard(child["id"], show_back=True))
+    except:
+        await callback.message.answer(text, reply_markup=child_keyboard(child["id"], show_back=True))
+    await callback.answer()
 
 @dp.message(F.text.lower() == "завести ребенка")
 async def have_child_cmd(message: Message):
@@ -1062,8 +1205,7 @@ async def have_child_cmd(message: Message):
 @dp.message(F.text.lower().startswith("имя ребенку "))
 async def name_child_cmd(message: Message):
     new_name = message.text[len("имя ребенку "):].strip()
-    if not new_name:
-        return
+    if not new_name: return
         
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -1114,32 +1256,7 @@ async def remove_child_cmd(message: Message):
 
 @dp.callback_query(F.data == "child:list")
 async def child_list_callback(callback: CallbackQuery):
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM children WHERE user_id=? OR parent2_id=?", (callback.from_user.id, callback.from_user.id))
-        children = await cur.fetchall()
-        
-    if not children:
-        await callback.message.answer("👶 У вас пока нет детей.\nНапишите <code>завести ребенка</code>.")
-        await callback.answer()
-        return
-        
-    lines = ["👶 <b>СПИСОК ВАШИХ ДЕТЕЙ</b>", ""]
-    for child in children:
-        h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
-        status = get_child_status_text(h, t)
-        lines.append(
-            f"👶 <b>{escape_html(child['name'])}</b>\n"
-            f"   🍲 Голод: {h}% | 💧 Жажда: {t}%\n"
-            f"   📊 Статус: {status}"
-        )
-        
-    lines.append("")
-    lines.append("🔍 Открыть карточку: <code>ребенок Имя</code>")
-    try:
-        await callback.message.edit_text("\n".join(lines))
-    except:
-        await callback.message.answer("\n".join(lines))
+    await my_children_cmd(callback.message)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("child:"))
@@ -1156,22 +1273,23 @@ async def child_action_callback(callback: CallbackQuery):
         await callback.answer("Ребенок не найден.", show_alert=True)
         return
         
-    h, t = calc_child_stats(child["hunger"], child["thirst"], child["last_update"])
     u = await get_user(callback.from_user.id)
     
     if action == "feed":
         if u["food"] <= 0:
             await callback.answer("🍲 У тебя нет еды! Купи в магазине.", show_alert=True)
             return
-        h = 0
         await update_user(callback.from_user.id, food=u["food"] - 1)
+        await db.execute("UPDATE children SET hunger=0, last_update=? WHERE id=?", (now_iso(), child_id))
+        await db.commit()
         msg = f"🍲 Вы покормили {escape_html(child['name'])}. Голод утолен! (-1 еда)"
     elif action == "drink":
         if u["drinks"] <= 0:
             await callback.answer("💧 У тебя нет напитков! Купи в магазине.", show_alert=True)
             return
-        t = 0
         await update_user(callback.from_user.id, drinks=u["drinks"] - 1)
+        await db.execute("UPDATE children SET thirst=0, last_update=? WHERE id=?", (now_iso(), child_id))
+        await db.commit()
         msg = f"💧 Вы напоили {escape_html(child['name'])}. Жажда утолена! (-1 напиток)"
     elif action == "attention":
         msg = f"🤗 Вы уделили внимание {escape_html(child['name'])}!"
@@ -1179,13 +1297,6 @@ async def child_action_callback(callback: CallbackQuery):
         await update_user((await get_user(callback.from_user.id))["partner_id"], last_child_attention=now_iso())
         await callback.answer(msg, show_alert=True)
         return
-        
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE children SET hunger=?, thirst=?, last_update=? WHERE id=?",
-            (h, t, now_iso(), child_id)
-        )
-        await db.commit()
         
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -1205,7 +1316,7 @@ async def child_action_callback(callback: CallbackQuery):
         await callback.answer(msg, show_alert=True)
 
 # =========================================================
-# НОВЫЙ КРАСИВЫЙ ПРОФИЛЬ (СО ВСЕМИ ПРЕМИУМ ЭМОДЗИ)
+# КРАСИВЫЙ ПРОФИЛЬ
 # =========================================================
 
 async def build_profile_text(user_id: int) -> str:
@@ -1224,7 +1335,6 @@ async def build_profile_text(user_id: int) -> str:
     
     nick = escape_html(u['nickname'])
     
-    # Премиум эмодзи
     p_start = pe("start_profile", "🎛️")
     p_nick = pe("nick_tag", "🏷")
     p_statuses = pe("statuses", "📊")
@@ -1501,7 +1611,7 @@ async def biz_buy_cmd(message: Message):
         await message.answer(f"❌ Не хватает Аурокристов. Нужно <b>{fmt(price_ncoins)}</b>, у тебя <b>{fmt(u['ncoins'])}</b>.")
         return
     
-    await update_user(message.from_user.id, ncoins=u["ncoins"] - price_ncoins)
+    await update_user(message.from_user.id, ncoins=u["ncoins"] - price_ncoins, biz_last_salary=now_iso(), biz_tax_paid=1, biz_last_tax=now_iso())
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("INSERT INTO businesses (user_id, name, income) VALUES (?, ?, ?)", (message.from_user.id, name, income))
         await db.commit()
@@ -1516,20 +1626,35 @@ async def my_biz_cmd(message: Message):
     if not rows:
         await message.answer("🏢 У тебя пока нет бизнесов.\nСмотри: <b>бизнесы</b>")
         return
-    lines = ["🏢 <b>МОИ БИЗНЕСЫ</b>", ""]
-    total = 0
+    
+    kb_buttons = []
     for r in rows:
-        total += r["income"]
-        lines.append(f"#{r['id']} <b>{r['name']}</b> — {fmt(r['income'])} монет/час")
-    lines.append("")
-    lines.append(f"📈 Суммарный доход: <b>{fmt(total)}</b> монет/час")
-    await message.answer("\n".join(lines))
+        kb_buttons.append([InlineKeyboardButton(text=f"📈 {r['name']} ({fmt(r['income'])}/ч)", callback_data=f"biz:view:{r['id']}")])
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_buttons)
+    await message.answer("🏢 <b>МОИ БИЗНЕСЫ</b>\n\nВыбери бизнес, чтобы посмотреть карточку:", reply_markup=kb)
 
-def biz_card_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💰 Забрать доход", callback_data="biz:collect"), InlineKeyboardButton(text="🧾 Оплатить налог", callback_data="biz:tax")],
+@dp.callback_query(F.data.startswith("biz:view:"))
+async def biz_view_callback(callback: CallbackQuery):
+    try:
+        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
+    except:
+        await callback.message.answer(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
+    await callback.answer()
+
+def biz_card_keyboard(show_back: bool = False) -> InlineKeyboardMarkup:
+    kb = [
+        [InlineKeyboardButton(text="💸 Оплатить налог", callback_data="biz:tax")],
         [InlineKeyboardButton(text="🏗 Прокачать", callback_data="biz:upgrade"), InlineKeyboardButton(text="🔄 Обновить", callback_data="biz:refresh")]
-    ])
+    ]
+    if show_back:
+        kb.append([InlineKeyboardButton(text="⬅️ К списку бизнесов", callback_data="biz:list")])
+    return InlineKeyboardMarkup(inline_keyboard=kb)
+
+@dp.callback_query(F.data == "biz:list")
+async def biz_list_callback(callback: CallbackQuery):
+    await my_biz_cmd(callback.message)
+    await callback.answer()
 
 async def build_biz_card(user_id: int) -> str:
     u = await get_user(user_id)
@@ -1538,15 +1663,7 @@ async def build_biz_card(user_id: int) -> str:
     tax = biz_tax_amount(level)
     upgrade_cost = biz_next_level_cost(level)
     
-    last_sal = parse_dt(u["biz_last_salary"])
-    if last_sal:
-        mins = int((datetime.now() - last_sal).total_seconds() / 60)
-        accumulated = int((salary / 60) * mins)
-        if accumulated > salary: accumulated = salary
-    else:
-        accumulated = salary
-    
-    tax_status = "✅ оплачен" if u["biz_tax_paid"] else "⚠️ <b>не оплачен</b>"
+    tax_status = "✅ оплачен" if u["biz_tax_paid"] else "⚠️ <b>не оплачен (доход остановлен)</b>"
     
     return (
         "🏢 <b>КАРТОЧКА БИЗНЕСА</b>\n\n"
@@ -1555,40 +1672,22 @@ async def build_biz_card(user_id: int) -> str:
             f"📈 Доход: <b>{fmt(salary)}</b> монет/час\n"
             f"💸 Налог: <b>{fmt(tax)}</b> монет (раз в 2ч)\n"
             f"🍃 Для прокачки: <b>💎 {fmt(upgrade_cost)}</b> Аурокристов (у тебя {fmt(u['ncoins'])})\n\n"
-            f"💰 Накоплено дохода: <b>{fmt(accumulated)}</b> / {fmt(salary)}\n"
+            f"💰 Доход начисляется автоматически каждую минуту!\n"
             f"🧾 Статус налога: {tax_status}"
         )
     )
 
 @dp.message(F.text.lower() == "бизнес")
 async def biz_card_cmd(message: Message):
-    await message.answer(await build_biz_card(message.from_user.id), reply_markup=biz_card_keyboard())
+    await message.answer(await build_biz_card(message.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
 
 @dp.callback_query(F.data == "biz:refresh")
 async def biz_refresh_callback(callback: CallbackQuery):
     try:
-        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard())
+        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
     except Exception:
         pass
     await callback.answer("🔄 Обновлено")
-
-@dp.callback_query(F.data == "biz:collect")
-async def biz_collect_callback(callback: CallbackQuery):
-    u = await get_user(callback.from_user.id)
-    level = u["biz_level"] or 1
-    now = datetime.now()
-    last = parse_dt(u["biz_last_salary"])
-    if last and now - last < BIZ_SALARY_INTERVAL:
-        left = BIZ_SALARY_INTERVAL - (now - last)
-        await callback.answer(f"⏳ Доход будет через {fmt_duration(left)}.", show_alert=True)
-        return
-    salary = biz_salary_per_hour(level)
-    await update_user(callback.from_user.id, balance=cap_balance(u["balance"] + salary), total_earned=u["total_earned"] + salary, biz_last_salary=now_iso())
-    await callback.answer(f"💰 +{fmt(salary)} монет!", show_alert=True)
-    try:
-        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard())
-    except Exception:
-        pass
 
 @dp.callback_query(F.data == "biz:tax")
 async def biz_tax_callback(callback: CallbackQuery):
@@ -1601,10 +1700,10 @@ async def biz_tax_callback(callback: CallbackQuery):
     if u["balance"] < tax:
         await callback.answer(f"❌ Не хватает монет.", show_alert=True)
         return
-    await update_user(callback.from_user.id, balance=u["balance"] - tax, biz_tax_paid=1, biz_last_tax=now_iso())
+    await update_user(callback.from_user.id, balance=u["balance"] - tax, biz_tax_paid=1, biz_last_tax=now_iso(), biz_last_salary=now_iso())
     await callback.answer(f"🧾 Налог оплачен: -{fmt(tax)}!", show_alert=True)
     try:
-        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard())
+        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
     except Exception:
         pass
 
@@ -1619,7 +1718,7 @@ async def biz_upgrade_callback(callback: CallbackQuery):
     await update_user(callback.from_user.id, ncoins=u["ncoins"] - cost, biz_level=level + 1)
     await callback.answer(f"🏗 Уровень {level + 1}! Доход: {fmt(biz_salary_per_hour(level + 1))}/час", show_alert=True)
     try:
-        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard())
+        await callback.message.edit_text(await build_biz_card(callback.from_user.id), reply_markup=biz_card_keyboard(show_back=True))
     except Exception:
         pass
 
@@ -2122,7 +2221,10 @@ async def auro_call_cmd(message: Message):
 async def main():
     await migrate_db()
     await start_web_server()
-    print("✅ Бот Аурорикс запущен")
+    
+    # Запускаем фоновые задачи
+    asyncio.create_task(background_tasks())
+    print("✅ Бот Аурорикс запущен (менеджер + игры)")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
