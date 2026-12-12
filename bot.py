@@ -2214,23 +2214,22 @@ async def auro_call_cmd(message: Message):
             "✨ Аурорикс на связи!",
         ])
     )
-
 # =========================================================
 # ЗАПУСК
 # =========================================================
 
+@dp.startup()
+async def on_startup():
+    # Эта функция сработает ТОЛЬКО когда бот уже подключился к Telegram
+    asyncio.create_task(background_tasks())
+    print("⚙️ Фоновые задачи (доход, налоги, дети) успешно запущены!")
+
 async def main():
     await migrate_db()
     await start_web_server()
-    
-    # Запускаем фоновые задачи
-    asyncio.create_task(background_tasks())
     print("✅ Бот Аурорикс запущен (менеджер + игры)")
-    
-    # Ждем 5 секунд, чтобы бот подключился к Telegram
-    await asyncio.sleep(5) 
-    
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
+# 
